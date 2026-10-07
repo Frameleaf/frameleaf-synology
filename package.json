@@ -1,0 +1,8 @@
+{
+  "name": "@frameleaf/synology",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": { "test": "node prototype/check.cjs" },
+  "devDependencies": { "playwright": "1.62.1" }
+}

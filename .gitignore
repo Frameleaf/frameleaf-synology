@@ -1,0 +1,8 @@
+node_modules/
+prototype/.artifacts/
+dist/
+.DS_Store
+.env*
+*.key
+*.pem
+.gitnexus/
