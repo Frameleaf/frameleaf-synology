@@ -27,14 +27,17 @@ const run = (program, args) => {
 };
 const image = process.env.MANAGER_TEST_IMAGE || 'frameleaf-manager:test';
 (async () => {
-  const file = path.join(directory, 'manager-manifest.json'), sdk = path.join(directory, 'sdk');
-  fs.writeFileSync(file, JSON.stringify(manifest)); fs.mkdirSync(sdk);
+  const file = path.join(directory, 'manager-manifest.json'), sdk = process.env.DSM_SDK_UI || path.join(directory, 'sdk');
+  fs.writeFileSync(file, JSON.stringify(manifest));
   const output = path.join(directory, 'output');
   await assert.rejects(buildSpk(file, sdk, output, '0.1.0-1', { run: () => { throw Error('unsigned'); }, request }), /unsigned/);
   assert(!fs.existsSync(output));
-  fs.writeFileSync(path.join(sdk, 'config'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(__dirname, '../dsm/app.config'), 'utf8')), JSfiles: ['FrameleafManager.js'] }));
-  fs.copyFileSync(path.join(__dirname, '../dsm/src/FrameleafManager.js'), path.join(sdk, 'FrameleafManager.js'));
-  fs.copyFileSync(path.join(__dirname, '../dsm/style.css'), path.join(sdk, 'style.css'));
+  if (!process.env.DSM_SDK_UI) {
+    fs.mkdirSync(sdk);
+    fs.writeFileSync(path.join(sdk, 'config'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(__dirname, '../dsm/app.config'), 'utf8')), JSfiles: ['FrameleafManager.js'] }));
+    fs.copyFileSync(path.join(__dirname, '../dsm/src/FrameleafManager.js'), path.join(sdk, 'FrameleafManager.js'));
+    fs.copyFileSync(path.join(__dirname, '../dsm/style.css'), path.join(sdk, 'style.css'));
+  }
   const spk = await buildSpk(file, sdk, output, '0.1.0-1', { run, request });
   const unpack = path.join(directory, 'unpack'); fs.mkdirSync(unpack);
   execFileSync('tar', ['-xf', spk, '-C', unpack]);
@@ -65,7 +68,7 @@ cat /volume1/unpack/payload/ui/connect.json`;
   const connection = execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/volume1`,
     '--entrypoint', '/bin/sh', image, '-c', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   assert.deepEqual(JSON.parse(connection), { managerOrigin: 'https://nas.example:9443', dsmOrigin: 'https://nas.example:5001' });
-  console.log('PASS: authenticated SPK assembly, native UI ownership, Manager-only pinned image, read-only UI, actual preinst/postinst/upgrade scripts, invalid settings refused and host data preserved. SDK and signed-release inputs were explicit fixtures.');
+  console.log('PASS: authenticated SPK assembly, native UI ownership, Manager-only pinned image, read-only UI, actual preinst/postinst/upgrade scripts, invalid settings refused and host data preserved. Manager trust responses were explicit fixtures. SDK input: ' + (process.env.DSM_SDK_UI ? 'actual vendor output' : 'synthetic fixture'));
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
   try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project/.env', '/fixture/unpack/payload/project/retained.env', '/fixture/unpack/payload/ui/connect.json', '/fixture/retained/manager.env'], { stdio: 'ignore' }); } catch {}
   fs.rmSync(directory, { recursive: true, force: true });

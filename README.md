@@ -37,7 +37,9 @@ release discovery alias. Preserve dependency licenses and notices.
 The approved prototype is the design reference. The implemented inner UI is in
 `ui/`, and `dsm/` uses Synology's native desktop window components. Local checks
 cover Manager HTTPS authentication inside a frame and SPK lifecycle scripts.
-The vendor SDK build and physical DSM acceptance remain separate gates.
+The native UI was compiled locally with the official DSM 7.2 toolkit, and the
+generated script/configuration passed the native component and SPK checks.
+Physical DSM acceptance remains pending.
 
 Build native UI output with Synology's supported toolkit as described in
 `dsm/README.md`. Keep a `source-commit` file alongside the generated output

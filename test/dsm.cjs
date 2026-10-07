@@ -6,12 +6,17 @@ const { assertPrivateRepository } = require('../packaging/release.cjs');
 assertPrivateRepository({ full_name: 'Frameleaf/frameleaf-synology', private: true });
 assert.throws(() => assertPrivateRepository({ full_name: 'Frameleaf/frameleaf-synology', private: false }));
 assert.throws(() => assertPrivateRepository({ full_name: 'Frameleaf/frameleaf-app', private: true }));
-const source = fs.readFileSync(path.join(__dirname, '../dsm/src/FrameleafManager.js'), 'utf8');
+const source = fs.readFileSync(path.join(process.env.DSM_SDK_UI || path.join(__dirname, '../dsm/src'), 'FrameleafManager.js'), 'utf8');
 const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../dsm/app.config'), 'utf8'));
 const name = 'SYNO.SDS.App.FrameleafManager.Instance';
 assert.equal(config[name].type, 'app');
 assert.equal(config[name].allUsers, false);
 assert.equal(config[name].allowMultiInstance, false);
+if (process.env.DSM_SDK_UI) {
+  const generated = JSON.parse(fs.readFileSync(path.join(process.env.DSM_SDK_UI, 'config'), 'utf8'));
+  assert.equal(generated['FrameleafManager.js'][name].allUsers, false);
+  assert.equal(generated['FrameleafManager.js'][name].allowMultiInstance, false);
+}
 async function check(settings, ok = true) {
   const context = { SYNO: { SDS: { App: { FrameleafManager: {} } }, namespace: () => {} },
     Vue: { extend: value => value }, URL, location: { hostname: 'nas.example', origin: 'https://nas.example:5001' },
