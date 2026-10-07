@@ -1,0 +1,47 @@
+services:
+  manager:
+    image: @MANAGER_REF@
+    restart: unless-stopped
+    labels:
+      app.frameleaf.manager.role: controller
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    ports: ['${MANAGER_PORT}:9443']
+    environment:
+      MANAGER_ORIGIN: ${MANAGER_ORIGIN}
+      MANAGER_FRAME_ORIGIN: ${DSM_ORIGIN}
+      MANAGER_UI_DIRECTORY: /run/frameleaf-ui
+      MANAGER_DATA: ${STATE}
+      MANAGER_STORAGE_ROOTS: ${MEDIA}
+      MANAGER_DATABASE_ROOTS: ${DATABASES}
+      MANAGER_APPDATA_ROOT: ${DATABASES}
+      MANAGER_BACKUP_ROOT: ${BACKUPS}
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+      - type: bind
+        source: /proc/1/mountinfo
+        target: /run/frameleaf-host/mountinfo
+        read_only: true
+      - type: bind
+        source: ${UI_HOST}
+        target: /run/frameleaf-ui
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${STATE}
+        target: ${STATE}
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${MEDIA}
+        target: ${MEDIA}
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${DATABASES}
+        target: ${DATABASES}
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${BACKUPS}
+        target: ${BACKUPS}
+        bind: {create_host_path: false}

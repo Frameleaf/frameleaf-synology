@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$1" in
+  start|stop) exit 0 ;; # Synology's docker-project resource owns the Manager container lifecycle.
+  status) docker compose -f "$SYNOPKG_PKGDEST/project/compose.yaml" ps --status running --services 2>/dev/null | grep -qx manager ;;
+  *) exit 1 ;;
+esac

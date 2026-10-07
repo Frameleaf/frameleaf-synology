@@ -1,0 +1,72 @@
+// Real SPK assembly/lifecycle with synthetic signed-manifest and SDK fixtures.
+// This check does not claim that the Synology vendor SDK or a physical NAS ran.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { buildSpk } = require('../packaging/build-spk.cjs');
+const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'native-spk-check-')));
+const digest = `sha256:${'b'.repeat(64)}`, sourceCommit = 'a'.repeat(40);
+const manifest = { schemaVersion: 1, component: 'frameleaf-manager', repository: 'Frameleaf/frameleaf-app',
+  tag: 'manager-v0.1.0', sourceCommit, image: `ghcr.io/frameleaf/frameleaf-manager@${digest}`,
+  buildRun: 'https://github.com/Frameleaf/frameleaf-app/actions/runs/123',
+  architectures: ['amd64', 'arm64'].map(architecture => ({ architecture, sourceCommit,
+    repository: 'Frameleaf/frameleaf-app', runId: '123', runAttempt: '1', digest,
+    configDigest: digest, archiveSha256: 'c'.repeat(64), rootfsDiffIds: [digest], smoke: 'passed' })) };
+const request = async () => ({ head_sha: sourceCommit, head_branch: 'master/frameleaf-implementation',
+  head_repository: { full_name: manifest.repository }, event: 'workflow_dispatch', status: 'completed',
+  conclusion: 'success', path: '.github/workflows/manager.yml', run_attempt: 1 });
+const run = (program, args) => {
+  assert.equal(program, 'cosign');
+  if (args[0] === 'verify') return '[]';
+  return JSON.stringify({ payload: Buffer.from(JSON.stringify({
+    predicateType: 'https://frameleaf.net/attestations/manager-release/v1',
+    subject: [{ name: 'ghcr.io/frameleaf/frameleaf-manager', digest: { sha256: digest.slice(7) } }], predicate: manifest,
+  })).toString('base64') });
+};
+const image = process.env.MANAGER_TEST_IMAGE || 'frameleaf-manager:test';
+(async () => {
+  const file = path.join(directory, 'manager-manifest.json'), sdk = path.join(directory, 'sdk');
+  fs.writeFileSync(file, JSON.stringify(manifest)); fs.mkdirSync(sdk);
+  const output = path.join(directory, 'output');
+  await assert.rejects(buildSpk(file, sdk, output, '0.1.0-1', { run: () => { throw Error('unsigned'); }, request }), /unsigned/);
+  assert(!fs.existsSync(output));
+  fs.writeFileSync(path.join(sdk, 'config'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(__dirname, '../dsm/app.config'), 'utf8')), JSfiles: ['FrameleafManager.js'] }));
+  fs.copyFileSync(path.join(__dirname, '../dsm/src/FrameleafManager.js'), path.join(sdk, 'FrameleafManager.js'));
+  fs.copyFileSync(path.join(__dirname, '../dsm/style.css'), path.join(sdk, 'style.css'));
+  const spk = await buildSpk(file, sdk, output, '0.1.0-1', { run, request });
+  const unpack = path.join(directory, 'unpack'); fs.mkdirSync(unpack);
+  execFileSync('tar', ['-xf', spk, '-C', unpack]);
+  const payload = path.join(unpack, 'payload'); fs.mkdirSync(payload);
+  execFileSync('tar', ['-xzf', path.join(unpack, 'package.tgz'), '-C', payload]);
+  assert(fs.readFileSync(path.join(unpack, 'INFO'), 'utf8').includes('dsmuidir="ui"'));
+  const compose = fs.readFileSync(path.join(payload, 'project/compose.yaml'), 'utf8');
+  assert(compose.includes(manifest.image) && compose.includes('MANAGER_FRAME_ORIGIN') && compose.includes('read_only: true'));
+  assert(!compose.includes('frameleaf-server') && !compose.includes('latest'));
+  assert.equal(fs.readFileSync(path.join(payload, 'manager-ui/app.js'), 'utf8'), fs.readFileSync(path.join(__dirname, '../ui/app.js'), 'utf8'));
+  assert(fs.statSync(path.join(unpack, 'scripts/preinst')).mode & 0o111);
+  for (const folder of ['manager-state', 'media', 'databases', 'backups', 'retained']) fs.mkdirSync(path.join(directory, folder));
+  const script = `set -eu
+export SYNOPKG_PKGINST_TEMP_DIR=/volume1/unpack/payload SYNOPKG_PKGDEST=/volume1/unpack/payload SYNOPKG_PKGVAR=/volume1/retained
+export wizard_state=/volume1/manager-state wizard_media=/volume1/media wizard_databases=/volume1/databases wizard_backups=/volume1/backups
+export wizard_hostname=nas.example wizard_dsm_port=5001 wizard_manager_port=9443
+sh /volume1/unpack/scripts/preinst
+test ! -e /volume1/retained/manager.env
+sh /volume1/unpack/scripts/postinst
+before=$(sha256sum /volume1/unpack/payload/project/.env)
+if wizard_manager_port=0 sh /volume1/unpack/scripts/preinst; then exit 1; fi
+if wizard_media=/volume1/databases sh /volume1/unpack/scripts/preinst; then exit 1; fi
+test "$before" = "$(sha256sum /volume1/unpack/payload/project/.env)"
+SYNOPKG_PKG_STATUS=UPGRADE sh /volume1/unpack/scripts/preinst
+sh /volume1/unpack/scripts/postupgrade
+test -d /volume1/media && test -d /volume1/databases && test -d /volume1/manager-state
+cat /volume1/unpack/payload/ui/connect.json`;
+  const connection = execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/volume1`,
+    '--entrypoint', '/bin/sh', image, '-c', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.deepEqual(JSON.parse(connection), { managerOrigin: 'https://nas.example:9443', dsmOrigin: 'https://nas.example:5001' });
+  console.log('PASS: authenticated SPK assembly, native UI ownership, Manager-only pinned image, read-only UI, actual preinst/postinst/upgrade scripts, invalid settings refused and host data preserved. SDK and signed-release inputs were explicit fixtures.');
+})().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
+  try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project/.env', '/fixture/unpack/payload/project/retained.env', '/fixture/unpack/payload/ui/connect.json', '/fixture/retained/manager.env'], { stdio: 'ignore' }); } catch {}
+  fs.rmSync(directory, { recursive: true, force: true });
+});

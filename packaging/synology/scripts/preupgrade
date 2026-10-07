@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+[ -s "$SYNOPKG_PKGVAR/manager.env" ] && [ ! -L "$SYNOPKG_PKGVAR/manager.env" ]

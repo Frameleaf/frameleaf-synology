@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+umask 077
+[ -s "$SYNOPKG_PKGDEST/project/retained.env" ] && [ -s "$SYNOPKG_PKGDEST/ui/connect.json" ]
+cp "$SYNOPKG_PKGDEST/project/retained.env" "$SYNOPKG_PKGVAR/manager.env.tmp"
+mv "$SYNOPKG_PKGVAR/manager.env.tmp" "$SYNOPKG_PKGVAR/manager.env"

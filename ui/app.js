@@ -1,0 +1,182 @@
+'use strict';
+const $ = selector => document.querySelector(selector);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const state = { page: 'Overview', dashboard: null, csrf: '', authenticated: false, requestKey: null, busy: false };
+const pages = ['Overview', 'Library setup', 'Services', 'Storage', 'Database backups', 'Updates', 'Activity', 'Settings'];
+const button = (label, action, primary = false, disabled = false) => `<button class="btn ${primary ? 'primary' : ''}" data-action="${esc(action)}" ${disabled ? 'disabled' : ''}>${esc(label)}</button>`;
+const panel = (title, body) => `<section class="panel"><div class="panel-head"><h2>${esc(title)}</h2></div><div class="panel-body">${body}</div></section>`;
+const notice = (title, text) => `<div class="notice"><div><strong>${esc(title)}</strong><p>${esc(text)}</p></div></div>`;
+const field = (label, name, value = '', type = 'text', extra = '') => `<div class="field"><label for="${esc(name)}">${esc(label)}</label><input id="${esc(name)}" name="${esc(name)}" type="${type}" value="${esc(value)}" ${extra}></div>`;
+const select = (label, name, choices) => `<div class="field"><label for="${name}">${esc(label)}</label><select id="${name}" name="${name}" required>${choices.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join('')}</select></div>`;
+const table = (headings, rows) => `<div class="table-wrap"><table><thead><tr>${headings.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const date = value => value ? new Date(value).toLocaleString() : 'Unavailable';
+const bytes = value => Number.isFinite(value) ? `${(value / 1024 ** 3).toFixed(1)} GB` : 'Unavailable';
+const values = form => Object.fromEntries(new FormData(form));
+function toast(message) { $('#toast').textContent = message; $('#toast').hidden = false; }
+function dialog(title, body) {
+  $('#dialog').innerHTML = `<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2>${button('Close', 'close-dialog')}</div><div class="dialog-body">${body}</div>`;
+  if (!$('#dialog').open) $('#dialog').showModal();
+}
+async function api(path, body, download = false) {
+  const response = await fetch(`/manager-api/${path}`, {
+    method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrf },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    if (response.status === 401 && state.authenticated) { state.authenticated = false; state.csrf = ''; await boot(); }
+    throw new Error(error.code ? error.code.replaceAll('_', ' ') : `Manager request failed (${response.status})`);
+  }
+  return download ? response.blob() : response.json();
+}
+async function refresh(renderPage = true) {
+  const dashboard = await api('dashboard');
+  state.dashboard = dashboard; state.csrf = dashboard.csrf; state.authenticated = true;
+  $('#connection').textContent = dashboard.host?.available ? `${dashboard.host.name} · Docker connected` : 'Docker unavailable';
+  if (renderPage) await render();
+}
+async function boot() {
+  try {
+    const status = await api('status');
+    try { await refresh(); return; } catch (error) { if (!/sign in required/.test(error.message)) throw error; }
+    $('#nav').innerHTML = '';
+    $('#content').innerHTML = `<section class="auth"><img width="150" src="assets/frameleaf-logo-light.svg" alt="Frameleaf"><h1>${status.claimed ? 'Sign in to Manager' : 'Set up Manager administrator'}</h1><p>Manager uses its own administrator account.</p><form id="auth-form" data-form="${status.claimed ? 'login' : 'claim'}">${status.claimed ? '' : field('Administrator name', 'name', '', 'text', 'required autocomplete="username"')}${field('Password', 'password', '', 'password', `required ${status.claimed ? '' : 'minlength="14"'} autocomplete="${status.claimed ? 'current-password' : 'new-password'}"`)}${status.claimed ? '' : field('Private claim key', 'proof', '', 'password', 'required minlength="64" maxlength="64" autocomplete="off"')}${status.claimed ? '' : '<p class="small muted">Read the claim-key file in the Manager state folder selected during package installation.</p>'}<div class="actions space-top"><button class="btn primary" type="submit">${status.claimed ? 'Sign in' : 'Create administrator'}</button></div></form></section>`;
+  } catch (error) { $('#content').textContent = `Manager unavailable: ${error.message}`; }
+}
+function operations() {
+  return table(['Operation', 'Started', 'State', 'Current step', 'Actions'], (state.dashboard.operations || []).map(op => [esc(op.kind), esc(date(op.createdAt)), esc(op.state), esc(op.error || op.step || 'Complete'), ['failed', 'interrupted'].includes(op.state) ? `${button('Retry', `resume:${op.id}`)} ${button('Review cancellation', `cancel:${op.id}`)}` : '']));
+}
+async function render() {
+  const d = state.dashboard, install = d.installation;
+  $('#nav').innerHTML = pages.map(page => `<button class="nav-item ${state.page === page ? 'active' : ''}" data-action="page:${page}" ${state.page === page ? 'aria-current="page"' : ''}>${esc(page)}</button>`).join('');
+  let body = '';
+  if (state.page === 'Overview') {
+    body = panel(install?.name || 'Frameleaf library', install ? `<dl class="kv"><dt>Release</dt><dd>${esc(install.release)}</dd><dt>Photos and videos</dt><dd>${esc(d.summary?.assets ?? 'Unavailable')}</dd><dt>Albums</dt><dd>${esc(d.summary?.albums ?? 'Unavailable')}</dd><dt>Users</dt><dd>${esc(d.summary?.users ?? 'Unavailable')}</dd></dl><div class="actions space-top">${button('Open library', 'open-library', true)}${button('Library setup', 'page:Library setup')}${button('Refresh', 'refresh')}</div>` : `<p>Create a new library, import an existing Immich library, or restore an encrypted database backup.</p><div class="space-top">${button('Library setup', 'page:Library setup', true)}</div>`);
+    if (d.librarySetup && !d.onboardingFinished) body += notice('Library preparation', `Current phase: ${d.librarySetup.phase || 'Unavailable'}. Setup finishes only when the server confirms readiness.`);
+    body += panel('Recent activity', operations());
+  }
+  if (state.page === 'Library setup') {
+    if (install) {
+      const setup = d.librarySetup;
+      body = panel('Your library', `<p>Open the library to complete its administrator and processing setup. Follow the native app's server-link flow.</p><div class="actions space-top">${button('Open library', 'open-library', true)}${button('Refresh preparation', 'retry-setup')}${button('Finish setup', 'finish-setup', true, !setup?.canFinish)}</div>`) + notice('Library preparation', `Current phase: ${setup?.phase || 'Unavailable'}`);
+      body += panel('Your details', `<form data-form="profile">${field('First name', 'firstName', d.profile?.firstName, 'text', 'required maxlength="80"')}${field('Last name', 'lastName', d.profile?.lastName, 'text', 'maxlength="80"')}${field('Email', 'email', d.profile?.email, 'email', 'required')}${select('Frameleaf account', 'account', [['local', 'Keep these details locally'], ['existing', 'I have a Frameleaf account'], ['create', 'Create a Frameleaf account']])}<button class="btn primary" type="submit">Save details</button></form>`);
+    } else {
+      const releases = await api('releases');
+      body = panel('Set up your library', `<div class="actions">${button('Create a new library', 'setup:install', true)}${button('Import an Immich library', 'setup:import')}${button('Restore a database backup', 'page:Database backups')}</div>`) + notice('Available releases', releases.length ? releases.map(r => r.tag).join(', ') : 'No authenticated application releases are currently offered. Setup requires an eligible release.');
+    }
+  }
+  if (state.page === 'Services') body = panel('Managed services', `<div class="toolbar">${button('Start', 'control:start', false, !install)}${button('Stop', 'control:stop', false, !install)}${button('Restart', 'control:restart', false, !install)}${button('Refresh', 'refresh')}</div>${table(['Service', 'Status', 'Health', 'Log'], (d.services || []).map(service => [esc(service.service), service.running ? 'Running' : 'Stopped', esc(service.health === 'unknown' ? 'Not verified' : service.health), button('View log', `logs:${service.id}`)]))}`);
+  if (state.page === 'Storage') {
+    const disks = await api('storage');
+    body = panel('Mounted folders', table(['Host folder', 'Total', 'Available'], disks.map(disk => [esc(disk.path), bytes(disk.totalBytes), bytes(disk.availableBytes)]))) + notice('Database storage', install ? `Current PostgreSQL directory: ${install.databasePath}. Earlier directories remain available for recovery.` : `Detected database parent: ${d.databaseStorage?.suggestedPath || 'Unavailable'}`) + notice('Media locations', install ? install.mounts.map(m => `${m.source} → ${m.target}${m.readOnly ? ' (read only)' : ''}`).join('\n') : (d.storageRoots || []).join('\n'));
+  }
+  if (state.page === 'Database backups') {
+    const status = await api('backup-status');
+    body = notice('Database-only backups', 'Encrypted checkpoints include the database and recovery configuration. Photos, videos and external libraries are excluded. Keep original media locations available.') + panel('Backup repository', `<p>${status.unlocked ? 'Unlocked' : 'Locked or not configured'}</p><div class="actions space-top">${button('Create backup', 'control:backup', true, !install)}${button('Unlock with recovery key', 'unlock')}${button('Export recovery key', 'download:backup-key')}</div>`);
+    if (status.unlocked) {
+      const snapshots = await api('backups');
+      body += panel('Canonical checkpoints', table(['Checkpoint', 'Created', 'Restore'], snapshots.map(snapshot => [esc(snapshot.id.slice(0, 12)), esc(date(snapshot.time)), button('Review restore', `restore:${snapshot.id}`)])));
+    }
+  }
+  if (state.page === 'Updates') {
+    const releases = await api('releases');
+    body = notice('Current release', install?.release || 'No library installed') + panel('Eligible releases', releases.length ? table(['Release', 'Published', 'Action'], releases.map(release => [esc(release.tag), esc(date(release.publishedAt)), button('Review update', `update:${release.tag}`, false, !install || install.release === release.tag)])) : '<p>No eligible application releases are currently offered.</p>');
+  }
+  if (state.page === 'Activity') body = panel('Operation history', operations());
+  if (state.page === 'Settings') body = panel('Manager administrator', `<p>${esc(d.administrator?.name)}</p><div class="actions space-top">${button('Change administrator', 'administrator')}${button('Sign out', 'logout')}</div>`) + panel('Access', `<dl class="kv"><dt>Manager HTTPS</dt><dd>${esc(d.managerOrigin)}</dd><dt>Host</dt><dd>${esc(d.host?.name)}</dd><dt>Database backups</dt><dd>${esc(d.backupRoot)}</dd></dl>`) + panel('Recovery', `${button('Export protected configuration', 'download:export')}`);
+  $('#content').innerHTML = `<div class="page-head"><h1>${esc(state.page)}</h1></div>${body}`;
+}
+async function setup(kind) {
+  const releases = await api('releases');
+  if (!releases.length) throw new Error('No eligible application release is available');
+  const d = state.dashboard;
+  const discovered = kind === 'import' ? await api('sources') : null;
+  if (kind === 'import' && !discovered.sources.length) throw new Error('No supported Immich source was found');
+  dialog(kind === 'import' ? 'Import an Immich library' : 'Create a new library', `<form data-form="review" data-kind="${kind}">${field('Library name', 'name', 'My library', 'text', 'required maxlength="120"')}${select('Release', 'tag', releases.map(r => [r.tag, r.tag]))}${kind === 'import' ? select('Source installation', 'sourceId', discovered.sources.map(s => [s.id, `${s.project || s.id.slice(0, 12)} · ${s.version}`])) : select('Media folder', 'mediaPath', d.storageRoots.map(path => [path, path]))}${field('Database parent folder', 'databaseRoot', d.databaseStorage?.suggestedPath, 'text', 'required')}${field('Library web port', 'port', '2283', 'number', 'required min="1024" max="65535"')}${select('Machine learning', 'ml', [['false', 'Disabled'], ['true', 'Enabled']])}${notice('Preserve original storage', 'Manager creates a fresh PostgreSQL 19 directory. Imported media stays in place. The review checks the source, release, disk paths, backup and service cutover before installation.')}<button class="btn primary" type="submit">Review installation</button></form>`);
+}
+function reviewed(title, review, action, choices) {
+  const details = { release: review.tag || review.to || review.release, expires: review.expires, choices,
+    port: review.port, ml: review.ml, databaseStorage: review.databaseStorage, source: review.source,
+    mounts: review.mounts, backup: review.backup, downtime: review.downtime, recovery: review.recovery,
+    mediaIncluded: review.mediaIncluded, replacesInstallation: review.replacesInstallation };
+  dialog(title, `<pre class="review-json">${esc(JSON.stringify(details, null, 2))}</pre>${notice('Recovery scope', 'A database checkpoint excludes original media. Preserve the existing media and original database. Read the review before continuing.')}<label class="row"><input id="review-confirm" type="checkbox">I have reviewed storage, downtime and recovery.</label><div class="actions space-top">${button('Confirm and continue', `apply:${action}:${review.id}`, true, true)}</div>`);
+  state.requestKey = crypto.randomUUID();
+}
+async function action(value) {
+  if (value === 'close-dialog') { $('#dialog').close(); return; }
+  if (value.startsWith('page:')) { state.page = value.slice(5); await render(); return; }
+  if (value === 'refresh') { await refresh(); return; }
+  if (value === 'open-library') {
+    const url = new URL(state.dashboard.appUrl);
+    if (!['http:', 'https:'].includes(url.protocol) || url.hostname !== location.hostname || url.username || url.password) throw new Error('Invalid library address');
+    window.open(url.href, '_blank', 'noopener,noreferrer'); return;
+  }
+  if (value === 'logout') { await api('logout', {}); state.csrf = ''; state.authenticated = false; state.dashboard = null; await boot(); return; }
+  if (value.startsWith('setup:')) { await setup(value.slice(6)); return; }
+  if (value.startsWith('control:')) {
+    const control = value.slice(8);
+    dialog(`${control[0].toUpperCase()}${control.slice(1)} library services?`, `<p>${control === 'backup' ? 'Create an encrypted database-only checkpoint.' : 'This changes the managed library services. Manager stays available.'}</p><div class="space-top">${button('Confirm', `run-control:${control}`, true)}</div>`);
+    state.requestKey = crypto.randomUUID(); return;
+  }
+  if (value.startsWith('run-control:')) { await api('control', { action: value.slice(12), key: state.requestKey }); $('#dialog').close(); await refresh(); return; }
+  if (value.startsWith('logs:')) { const logs = await api('logs', { id: value.slice(5) }); dialog('Service log', `<pre class="log">${esc(logs.logs)}</pre>`); return; }
+  if (value.startsWith('resume:')) { await api('resume', { id: value.slice(7) }); await refresh(); return; }
+  if (value.startsWith('cancel:')) { dialog('Review cancellation', `<p>Manager will determine whether cancellation is safe. Once replacement software may have written media, manual recovery can be required.</p><div class="space-top">${button('Request cancellation', `recover:${value.slice(7)}`, true)}</div>`); return; }
+  if (value.startsWith('recover:')) { await api('recover', { id: value.slice(8) }); $('#dialog').close(); await refresh(); return; }
+  if (value === 'unlock') { dialog('Unlock database backups', `<form data-form="unlock">${field('Recovery key', 'key', '', 'password', 'required maxlength="128" autocomplete="off"')}<button class="btn primary" type="submit">Unlock</button></form>`); return; }
+  if (value.startsWith('restore:')) { dialog('Review database restore', `<form data-form="restore-review" data-snapshot="${esc(value.slice(8))}">${field('Database parent folder', 'databaseRoot', state.dashboard.databaseStorage?.suggestedPath, 'text', 'required')}${notice('Fresh database target', 'A restore allocates a new PostgreSQL directory, preserves earlier targets, and requires the original media locations.')}<button class="btn primary" type="submit">Review restore</button></form>`); return; }
+  if (value.startsWith('update:')) { reviewed('Review release update', await api('review-update', { tag: value.slice(7) }), 'update'); return; }
+  if (value.startsWith('apply:')) {
+    if (!$('#review-confirm')?.checked) throw new Error('Review confirmation is required');
+    const [, operation, id] = value.split(':');
+    await api(operation, { [operation === 'install' ? 'reviewId' : 'id']: id, key: state.requestKey });
+    $('#dialog').close(); state.page = 'Activity'; await refresh(); return;
+  }
+  if (value.startsWith('download:')) { dialog('Confirm protected export', `<form data-form="download" data-path="${esc(value.slice(9))}">${field('Current Manager password', 'password', '', 'password', 'required autocomplete="current-password"')}${notice('Keep the export private', 'Recovery configuration and keys contain secrets. Save them to a secure location.')}<button class="btn primary" type="submit">Download</button></form>`); return; }
+  if (value === 'administrator') { dialog('Change Manager administrator', `<form data-form="administrator">${field('Administrator name', 'name', state.dashboard.administrator?.name, 'text', 'required maxlength="120"')}${field('Current password', 'password', '', 'password', 'required autocomplete="current-password"')}${field('New password (optional)', 'newPassword', '', 'password', 'minlength="14" autocomplete="new-password"')}<p>Changing credentials revokes existing sessions.</p><button class="btn primary" type="submit">Save administrator</button></form>`); return; }
+  if (value === 'retry-setup') { await api('retry-setup', {}); await refresh(); return; }
+  if (value === 'finish-setup') { await api('finish-setup', {}); await refresh(); return; }
+}
+async function submit(form) {
+  const input = values(form), kind = form.dataset.form;
+  if (kind === 'claim' || kind === 'login') { const result = await api(kind, input); form.reset(); state.csrf = result.csrf; await refresh(); return; }
+  if (kind === 'review') {
+    const choices = { ...input, kind: form.dataset.kind, port: Number(input.port), ml: input.ml === 'true', lifecycle: 'docker-only' };
+    const review = await api('review', choices);
+    reviewed('Review installation', review, 'install', choices); return;
+  }
+  if (kind === 'restore-review') { reviewed('Review database restore', await api('review-restore', { snapshot: form.dataset.snapshot, databaseRoot: input.databaseRoot }), 'restore'); return; }
+  if (kind === 'unlock') { await api('unlock-backups', input); form.reset(); $('#dialog').close(); await render(); return; }
+  if (kind === 'administrator') { if (!input.newPassword) delete input.newPassword; const result = await api('administrator', input); form.reset(); state.csrf = result.csrf; $('#dialog').close(); await refresh(); return; }
+  if (kind === 'profile') {
+    await api('profile', input); toast('Details saved locally.');
+    if (input.account !== 'local') dialog('Frameleaf account', '<p>Your details are saved locally. Complete the account flow on Frameleaf Cloud.</p><a href="https://frameleaf.cloud" target="_blank" rel="noopener noreferrer">Open Frameleaf Cloud</a>');
+    await refresh(false); return;
+  }
+  if (kind === 'download') {
+    const blob = await api(form.dataset.path, input, true); form.reset();
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = form.dataset.path === 'export' ? 'frameleaf-manager-recovery.json' : 'frameleaf-manager-recovery-key.txt'; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000); $('#dialog').close();
+  }
+}
+async function run(work, control) {
+  if (state.busy) return;
+  state.busy = true; if (control) control.disabled = true; $('#toast').hidden = true;
+  try { await work(); } catch (error) { toast(error.message); }
+  finally { state.busy = false; if (control?.isConnected) control.disabled = control.dataset.action?.startsWith('apply:') && !$('#review-confirm')?.checked; }
+}
+document.addEventListener('click', event => {
+  const control = event.target.closest('[data-action]');
+  if (control) void run(() => action(control.dataset.action), control);
+});
+document.addEventListener('submit', event => { if (event.target.dataset.form) { event.preventDefault(); void run(() => submit(event.target), event.target.querySelector('[type=submit]')); } });
+document.addEventListener('change', event => { if (event.target.id === 'review-confirm') $('#dialog [data-action^="apply:"]').disabled = !event.target.checked; });
+// Poll only the local operation journal, and preserve forms, selections and open reviews.
+setInterval(() => {
+  if (state.authenticated && !state.busy && !document.hidden && !$('#dialog').open && (state.dashboard.operations || []).some(op => op.state === 'running')) {
+    void run(() => refresh(['Overview', 'Services', 'Activity'].includes(state.page)));
+  }
+}, 10_000);
+void boot();

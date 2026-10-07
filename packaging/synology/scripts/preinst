@@ -1,0 +1,72 @@
+#!/bin/sh
+set -eu
+umask 077
+: "${SYNOPKG_PKGINST_TEMP_DIR:?Missing DSM installer staging directory}"
+: "${SYNOPKG_PKGDEST:?Missing DSM package target}"
+stage=$SYNOPKG_PKGINST_TEMP_DIR
+[ -f "$stage/project/compose.yaml" ] && [ -f "$stage/ui/config" ] || exit 1
+if [ "${SYNOPKG_PKG_STATUS:-INSTALL}" = UPGRADE ]; then
+  : "${SYNOPKG_PKGVAR:?Missing retained package directory}"
+  retained="$SYNOPKG_PKGVAR/manager.env"
+  [ -f "$retained" ] && [ ! -L "$retained" ] || exit 1
+  seen='|'
+  while IFS= read -r assignment; do
+    key=${assignment%%=*} value=${assignment#*=}
+    [ "$key" != "$assignment" ] || exit 1
+    case "$seen" in *"|$key|"*) exit 1 ;; esac
+    seen="$seen$key|"
+    case "$key" in
+      STATE) wizard_state=$value ;; MEDIA) wizard_media=$value ;;
+      DATABASES) wizard_databases=$value ;; BACKUPS) wizard_backups=$value ;;
+      HOSTNAME) wizard_hostname=$value ;; DSM_PORT) wizard_dsm_port=$value ;;
+      MANAGER_PORT) wizard_manager_port=$value ;;
+      *) exit 1 ;;
+    esac
+  done < "$retained"
+  for key in STATE MEDIA DATABASES BACKUPS HOSTNAME DSM_PORT MANAGER_PORT; do
+    case "$seen" in *"|$key|"*) ;; *) exit 1 ;; esac
+  done
+fi
+directory() {
+  case "$1" in /volume[0-9]*/*) ;; *) return 1 ;; esac
+  case "$1" in *[!A-Za-z0-9_./-]*|*//*|*/|*/../*|*/..|*/./*|*/.) return 1 ;; esac
+  printf '%s\n' "$1" | awk -F/ '$2 !~ /^volume[0-9]+$/ {exit 1}' || return 1
+  [ -d "$1" ] && [ "$(CDPATH='' cd -P "$1" && pwd -P)" = "$1" ]
+}
+for folder in "${wizard_state:-}" "${wizard_media:-}" "${wizard_databases:-}" "${wizard_backups:-}"; do
+  directory "$folder" || { echo 'Choose existing, canonical, separate /volumeN folders without spaces or traversal.' >&2; exit 1; }
+  for other in "$wizard_state" "$wizard_media" "$wizard_databases" "$wizard_backups"; do
+    [ "$folder" = "$other" ] && continue
+    case "$folder/" in "$other/"*) echo 'Storage folders must not overlap.' >&2; exit 1 ;; esac
+  done
+done
+[ "$wizard_state" != "$wizard_media" ] && [ "$wizard_state" != "$wizard_databases" ] &&
+[ "$wizard_state" != "$wizard_backups" ] && [ "$wizard_media" != "$wizard_databases" ] &&
+[ "$wizard_media" != "$wizard_backups" ] && [ "$wizard_databases" != "$wizard_backups" ] || exit 1
+printf '%s\n' "${wizard_hostname:-}" | awk '
+  length($0) < 1 || length($0) > 253 || $0 ~ /[^A-Za-z0-9.-]/ {exit 1}
+  { n=split($0, parts, "."); numeric=1
+    for(i=1;i<=n;i++) {
+      if(length(parts[i])<1 || length(parts[i])>63 || parts[i] ~ /^-/ || parts[i] ~ /-$/) exit 1
+      if(parts[i] !~ /^[0-9]+$/) numeric=0
+    }
+    if(numeric) { if(n!=4) exit 1; for(i=1;i<=n;i++) if(parts[i]>255 || parts[i] ~ /^0[0-9]/) exit 1 }
+    else if(parts[n] ~ /^[0-9]+$/) exit 1
+  }' || { echo 'Use a DNS hostname or IPv4 address without scheme, port or credentials.' >&2; exit 1; }
+for port in "${wizard_dsm_port:-}" "${wizard_manager_port:-}"; do
+  case "$port" in ''|*[!0-9]*|0*) exit 1 ;; esac
+  [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
+done
+[ "$wizard_manager_port" -ge 1024 ] && [ "$wizard_manager_port" != "$wizard_dsm_port" ] || exit 1
+wizard_hostname=$(printf '%s' "$wizard_hostname" | tr 'A-Z' 'a-z')
+dsm_origin="https://$wizard_hostname:$wizard_dsm_port"
+[ "$wizard_dsm_port" != 443 ] || dsm_origin="https://$wizard_hostname"
+manager_origin="https://$wizard_hostname:$wizard_manager_port"
+{
+  printf 'STATE=%s\nMEDIA=%s\nDATABASES=%s\nBACKUPS=%s\n' "$wizard_state" "$wizard_media" "$wizard_databases" "$wizard_backups"
+  printf 'HOSTNAME=%s\nDSM_PORT=%s\nMANAGER_PORT=%s\n' "$wizard_hostname" "$wizard_dsm_port" "$wizard_manager_port"
+} > "$stage/project/retained.env"
+cat "$stage/project/retained.env" > "$stage/project/.env"
+printf 'MANAGER_ORIGIN=%s\nDSM_ORIGIN=%s\nUI_HOST=%s/manager-ui\n' "$manager_origin" "$dsm_origin" "$SYNOPKG_PKGDEST" >> "$stage/project/.env"
+printf '{"managerOrigin":"%s","dsmOrigin":"%s"}\n' "$manager_origin" "$dsm_origin" > "$stage/ui/connect.json"
+chmod 644 "$stage/ui/connect.json" # Public connection metadata; no credentials or claim key.

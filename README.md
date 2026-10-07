@@ -34,6 +34,33 @@ Frameleaf Manager and the photo server remain separately distributed components.
 Use authenticated, immutable image digests for installation; `latest` is a
 release discovery alias. Preserve dependency licenses and notices.
 
-The approved prototype is the design reference. Native DSM integration, live
-Manager operations, package lifecycle and physical-device qualification are
-subsequent implementation gates; the prototype alone does not prove them.
+The approved prototype is the design reference. The implemented inner UI is in
+`ui/`, and `dsm/` uses Synology's native desktop window components. Local checks
+cover Manager HTTPS authentication inside a frame and SPK lifecycle scripts.
+The vendor SDK build and physical DSM acceptance remain separate gates.
+
+Build native UI output with Synology's supported toolkit as described in
+`dsm/README.md`. Keep a `source-commit` file alongside the generated output
+containing the exact private Git commit used for that build. Package and publish
+from a clean, reviewed `main` checkout:
+
+```sh
+FRAMELEAF_APP_SOURCE=/path/to/frameleaf-app node packaging/release.cjs \
+  /path/to/authenticated/manager-manifest.json /path/to/generated-sdk-ui 0.1.0-1
+```
+
+The release command verifies private repository ownership, exact source, SDK
+output and signed Manager provenance before creating a private Synology release.
+It never releases the inherited direct-stack package in `packaging/legacy/`.
+
+Additional local checks:
+
+```sh
+npm run test:manager
+export FRAMELEAF_APP_SOURCE=/path/to/frameleaf-app
+npm ci --prefix "$FRAMELEAF_APP_SOURCE/manager" --ignore-scripts
+NODE_PATH="$FRAMELEAF_APP_SOURCE/manager/node_modules" npm run test:packaging
+```
+
+These container checks use only newly created disposable folders. The SPK check
+labels its synthetic release/SDK fixtures; they are not production receipts.

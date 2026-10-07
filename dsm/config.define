@@ -1,0 +1,6 @@
+{
+  "FrameleafManager.js": {
+    "JSfiles": ["src/FrameleafManager.js"],
+    "params": "-s -c skip"
+  }
+}

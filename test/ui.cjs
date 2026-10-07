@@ -1,0 +1,108 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const { chromium } = require('playwright');
+const calls = [];
+let signedIn = false, running = true, unlocked = false;
+let installation = { name: 'Home library', release: 'frameleaf-v3.1.0-1', databasePath: '/volume1/docker/databases/new', mounts: [{ source: '/volume1/photos', target: '/data', readOnly: false }] };
+const server = http.createServer(async (request, response) => {
+  if (!request.url.startsWith('/manager-api/')) {
+    const names = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css'], ['/assets/frameleaf-logo-light.svg', 'assets/frameleaf-logo-light.svg']]);
+    const name = names.get(request.url);
+    if (!name) { response.writeHead(404); response.end(); return; }
+    response.setHeader('Content-Type', name.endsWith('.js') ? 'text/javascript' : name.endsWith('.css') ? 'text/css' : name.endsWith('.svg') ? 'image/svg+xml' : 'text/html');
+    response.end(fs.readFileSync(path.join(__dirname, '../ui', name))); return;
+  }
+  const endpoint = request.url.slice('/manager-api/'.length);
+  let raw = ''; for await (const chunk of request) raw += chunk;
+  const input = raw ? JSON.parse(raw) : undefined;
+  calls.push({ endpoint, input });
+  const reply = (body, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(body)); };
+  if (endpoint === 'status') { reply({ claimed: true }); return; }
+  if (endpoint === 'login') { signedIn = true; reply({ csrf: 'fixture-csrf' }); return; }
+  if (!signedIn) { reply({ code: 'sign_in_required' }, 401); return; }
+  if (request.method === 'POST' && request.headers['x-csrf-token'] !== 'fixture-csrf') { reply({ code: 'invalid_csrf' }, 403); return; }
+  if (endpoint === 'dashboard') { reply({ csrf: 'fixture-csrf', installation, administrator: { name: 'Owner <script>window.leak=true</script>' }, managerOrigin: base, backupRoot: '/volume1/backups', host: { name: 'diskstation', available: true }, services: [{ id: 'a'.repeat(64), service: 'server', running, health: 'unknown' }], operations: [], storageRoots: ['/volume1/photos'], databaseStorage: { suggestedPath: '/volume1/docker/databases' }, summary: { assets: 42, users: 1, albums: 2 } }); return; }
+  if (endpoint === 'storage') { reply([{ path: '/volume1/photos', totalBytes: 1024 ** 4, availableBytes: 1024 ** 3 }]); return; }
+  if (endpoint === 'releases') { reply([{ tag: 'frameleaf-v3.1.0-1' }, { tag: 'frameleaf-v3.1.0-2' }]); return; }
+  if (endpoint === 'control') { running = input.action !== 'stop'; reply({ id: 'fixture-operation' }); return; }
+  if (endpoint === 'logs') { reply({ logs: 'sanitized log <script>window.leak=true</script>' }); return; }
+  if (endpoint === 'backup-status') { reply({ unlocked }); return; }
+  if (endpoint === 'unlock-backups') { unlocked = true; reply({ unlocked }); return; }
+  if (endpoint === 'backups') { reply([{ id: 'b'.repeat(64), time: '2026-10-07T12:00:00Z' }]); return; }
+  if (endpoint === 'review-restore') { reply({ id: 'restore-review', port: 3434, release: 'frameleaf-v3.1.0-1', mediaIncluded: false, replacesInstallation: true, databaseStorage: { root: input.databaseRoot } }); return; }
+  if (endpoint === 'review') { reply({ id: 'install-review', tag: input.tag, databaseStorage: { root: input.databaseRoot }, recovery: 'Database only' }); return; }
+  if (endpoint === 'install') { reply({ id: 'fixture-operation' }); return; }
+  if (endpoint === 'review-update') { reply({ id: 'update-review', from: 'frameleaf-v3.1.0-1', to: input.tag, recovery: 'Database only' }); return; }
+  if (endpoint === 'restore' || endpoint === 'update') { reply({ id: 'fixture-operation' }); return; }
+  if (endpoint === 'logout') { signedIn = false; reply({ signedOut: true }); return; }
+  reply({ code: 'fixture_endpoint_not_implemented' }, 400);
+});
+let base;
+(async () => {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(base);
+    await page.getByLabel('Password', { exact: true }).fill('fixture administrator password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+    for (const name of ['Library setup', 'Services', 'Storage', 'Database backups', 'Updates', 'Activity', 'Settings']) {
+      await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+      await page.getByRole('heading', { name, exact: true }).waitFor();
+    }
+    assert.equal(await page.evaluate(() => window.leak), undefined);
+    await page.getByRole('button', { name: 'Services', exact: true }).click();
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    assert(!calls.some(c => c.endpoint === 'control'));
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await page.getByText('Stopped', { exact: true }).waitFor();
+    assert.equal(calls.find(c => c.endpoint === 'control').input.action, 'stop');
+    await page.getByRole('button', { name: 'View log', exact: true }).click();
+    await page.locator('.log').waitFor();
+    assert.match(await page.locator('.log').textContent(), /sanitized log/);
+    assert.equal(await page.evaluate(() => window.leak), undefined);
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Database backups', exact: true }).click();
+    await page.getByRole('button', { name: 'Unlock with recovery key', exact: true }).click();
+    await page.getByLabel('Recovery key', { exact: true }).fill('fixture recovery key');
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await page.getByRole('button', { name: 'Review restore', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Review restore', exact: true }).click();
+    const apply = page.getByRole('button', { name: 'Confirm and continue', exact: true });
+    assert.equal(await apply.isDisabled(), true);
+    assert.match(await page.locator('.review-json').textContent(), /3434/);
+    await page.locator('#review-confirm').check();
+    await apply.click();
+    await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
+    assert.equal(calls.filter(c => c.endpoint === 'restore').length, 1);
+    assert.match(calls.find(c => c.endpoint === 'restore').input.key, /^[a-f0-9-]{36}$/);
+    installation = null;
+    await page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await page.getByRole('navigation').getByRole('button', { name: 'Library setup', exact: true }).click();
+    await page.getByRole('button', { name: 'Create a new library', exact: true }).click();
+    await page.getByLabel('Library web port', { exact: true }).fill('4567');
+    await page.getByLabel('Machine learning', { exact: true }).selectOption('true');
+    await page.getByRole('button', { name: 'Review installation', exact: true }).click();
+    const details = await page.locator('.review-json').textContent();
+    assert(details.includes('/volume1/photos') && details.includes('4567') && details.includes('"ml": true'));
+    assert(!calls.some(call => call.endpoint === 'install'));
+    await page.locator('#review-confirm').check();
+    await page.getByRole('button', { name: 'Confirm and continue', exact: true }).click();
+    await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
+    assert.equal(calls.filter(call => call.endpoint === 'install').length, 1);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.setViewportSize({ width: 760, height: 740 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    assert.deepEqual(errors, []);
+    console.log('PASS: native UI authentication, all views, escaped API values, actual service commands, log, backup unlock, restore review gate, operation identity, responsive layout and sign out.');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => server.close());
