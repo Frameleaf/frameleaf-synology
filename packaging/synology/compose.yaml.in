@@ -7,6 +7,7 @@ services:
       app.frameleaf.manager.role: controller
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, FOWNER] # Access and secure DSM state folders without changing their host owner.
     ports: ['${MANAGER_PORT}:9443']
     environment:
       MANAGER_ORIGIN: ${MANAGER_ORIGIN}

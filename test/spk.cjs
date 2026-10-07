@@ -78,6 +78,9 @@ cat /volume1/unpack/payload/ui/connect.json`;
   const model = JSON.parse(execFileSync('docker', ['compose', '-f', path.join(payload, 'project/compose.yaml'), 'config', '--format', 'json'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   assert.equal(model.services.manager.user, '0:0', 'DSM must preserve the Manager controller identity instead of substituting the package user');
+  assert.deepEqual(model.services.manager.cap_add, ['DAC_OVERRIDE', 'FOWNER'], 'DSM state folders need access and private-mode changes without changing their host owner');
+  assert.deepEqual(model.services.manager.cap_drop, ['ALL']);
+  assert.deepEqual(model.services.manager.security_opt, ['no-new-privileges:true']);
   console.log('PASS: authenticated SPK assembly, native UI ownership, Manager-only pinned image, read-only UI, actual preinst/postinst/upgrade scripts, invalid settings refused and host data preserved. Manager trust responses were explicit fixtures. SDK input: ' + (process.env.DSM_SDK_UI ? 'actual vendor output' : 'synthetic fixture'));
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
   try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project/.env', '/fixture/unpack/payload/project/retained.env', '/fixture/unpack/payload/ui/connect.json', '/fixture/@appdata/FrameleafManager/manager.env'], { stdio: 'ignore' }); } catch {}
