@@ -2,12 +2,11 @@
 set -eu
 umask 077
 : "${SYNOPKG_PKGINST_TEMP_DIR:?Missing DSM installer staging directory}"
-: "${SYNOPKG_PKGDEST:?Missing DSM package target}"
 stage=$SYNOPKG_PKGINST_TEMP_DIR
 [ -f "$stage/project/compose.yaml" ] && [ -f "$stage/ui/config" ] || exit 1
 if [ "${SYNOPKG_PKG_STATUS:-INSTALL}" = UPGRADE ]; then
-  : "${SYNOPKG_PKGVAR:?Missing retained package directory}"
-  retained="$SYNOPKG_PKGVAR/manager.env"
+  # DSM recreates package links after preinst; permanent @appdata survives upgrades.
+  retained="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGDEST_VOL:?Missing DSM package volume}/@appdata/FrameleafManager}/manager.env"
   [ -f "$retained" ] && [ ! -L "$retained" ] || exit 1
   seen='|'
   while IFS= read -r assignment; do
@@ -67,6 +66,7 @@ manager_origin="https://$wizard_hostname:$wizard_manager_port"
   printf 'HOSTNAME=%s\nDSM_PORT=%s\nMANAGER_PORT=%s\n' "$wizard_hostname" "$wizard_dsm_port" "$wizard_manager_port"
 } > "$stage/project/retained.env"
 cat "$stage/project/retained.env" > "$stage/project/.env"
-printf 'MANAGER_ORIGIN=%s\nDSM_ORIGIN=%s\nUI_HOST=%s/manager-ui\n' "$manager_origin" "$dsm_origin" "$SYNOPKG_PKGDEST" >> "$stage/project/.env"
+# DSM does not populate SYNOPKG_PKGDEST during preinst; its package target link is stable.
+printf 'MANAGER_ORIGIN=%s\nDSM_ORIGIN=%s\nUI_HOST=/var/packages/FrameleafManager/target/manager-ui\n' "$manager_origin" "$dsm_origin" >> "$stage/project/.env"
 printf '{"managerOrigin":"%s","dsmOrigin":"%s"}\n' "$manager_origin" "$dsm_origin" > "$stage/ui/connect.json"
 chmod 644 "$stage/ui/connect.json" # Public connection metadata; no credentials or claim key.

@@ -1,6 +1,7 @@
 services:
   manager:
     image: @MANAGER_REF@
+    user: "0:0" # Otherwise DSM substitutes its restricted package user for the controller.
     restart: unless-stopped
     labels:
       app.frameleaf.manager.role: controller

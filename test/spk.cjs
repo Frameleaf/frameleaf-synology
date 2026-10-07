@@ -49,27 +49,37 @@ const image = process.env.MANAGER_TEST_IMAGE || 'frameleaf-manager:test';
   assert(!compose.includes('frameleaf-server') && !compose.includes('latest'));
   assert.equal(fs.readFileSync(path.join(payload, 'manager-ui/app.js'), 'utf8'), fs.readFileSync(path.join(__dirname, '../ui/app.js'), 'utf8'));
   assert(fs.statSync(path.join(unpack, 'scripts/preinst')).mode & 0o111);
-  for (const folder of ['manager-state', 'media', 'databases', 'backups', 'retained']) fs.mkdirSync(path.join(directory, folder));
+  for (const folder of ['manager-state', 'media', 'databases', 'backups']) fs.mkdirSync(path.join(directory, folder));
+  fs.mkdirSync(path.join(directory, '@appdata/FrameleafManager'), { recursive: true });
   const script = `set -eu
-export SYNOPKG_PKGINST_TEMP_DIR=/volume1/unpack/payload SYNOPKG_PKGDEST=/volume1/unpack/payload SYNOPKG_PKGVAR=/volume1/retained
+unset SYNOPKG_PKGDEST
+export SYNOPKG_PKGINST_TEMP_DIR=/volume1/unpack/payload SYNOPKG_PKGVAR=/volume1/@appdata/FrameleafManager SYNOPKG_PKGDEST_VOL=/volume1
 export wizard_state=/volume1/manager-state wizard_media=/volume1/media wizard_databases=/volume1/databases wizard_backups=/volume1/backups
 export wizard_hostname=nas.example wizard_dsm_port=5001 wizard_manager_port=9443
 sh /volume1/unpack/scripts/preinst
-test ! -e /volume1/retained/manager.env
+grep -qx 'UI_HOST=/var/packages/FrameleafManager/target/manager-ui' /volume1/unpack/payload/project/.env
+test ! -e /volume1/@appdata/FrameleafManager/manager.env
+export SYNOPKG_PKGDEST=/volume1/unpack/payload
 sh /volume1/unpack/scripts/postinst
 before=$(sha256sum /volume1/unpack/payload/project/.env)
 if wizard_manager_port=0 sh /volume1/unpack/scripts/preinst; then exit 1; fi
 if wizard_media=/volume1/databases sh /volume1/unpack/scripts/preinst; then exit 1; fi
 test "$before" = "$(sha256sum /volume1/unpack/payload/project/.env)"
+sh /volume1/unpack/scripts/preupgrade
+unset SYNOPKG_PKGVAR SYNOPKG_PKGDEST
 SYNOPKG_PKG_STATUS=UPGRADE sh /volume1/unpack/scripts/preinst
+export SYNOPKG_PKGDEST=/volume1/unpack/payload SYNOPKG_PKGVAR=/volume1/@appdata/FrameleafManager
 sh /volume1/unpack/scripts/postupgrade
 test -d /volume1/media && test -d /volume1/databases && test -d /volume1/manager-state
 cat /volume1/unpack/payload/ui/connect.json`;
   const connection = execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/volume1`,
     '--entrypoint', '/bin/sh', image, '-c', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   assert.deepEqual(JSON.parse(connection), { managerOrigin: 'https://nas.example:9443', dsmOrigin: 'https://nas.example:5001' });
+  const model = JSON.parse(execFileSync('docker', ['compose', '-f', path.join(payload, 'project/compose.yaml'), 'config', '--format', 'json'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+  assert.equal(model.services.manager.user, '0:0', 'DSM must preserve the Manager controller identity instead of substituting the package user');
   console.log('PASS: authenticated SPK assembly, native UI ownership, Manager-only pinned image, read-only UI, actual preinst/postinst/upgrade scripts, invalid settings refused and host data preserved. Manager trust responses were explicit fixtures. SDK input: ' + (process.env.DSM_SDK_UI ? 'actual vendor output' : 'synthetic fixture'));
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
-  try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project/.env', '/fixture/unpack/payload/project/retained.env', '/fixture/unpack/payload/ui/connect.json', '/fixture/retained/manager.env'], { stdio: 'ignore' }); } catch {}
+  try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project/.env', '/fixture/unpack/payload/project/retained.env', '/fixture/unpack/payload/ui/connect.json', '/fixture/@appdata/FrameleafManager/manager.env'], { stdio: 'ignore' }); } catch {}
   fs.rmSync(directory, { recursive: true, force: true });
 });
