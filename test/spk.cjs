@@ -64,10 +64,19 @@ sh /volume1/unpack/scripts/postinst
 before=$(sha256sum /volume1/unpack/payload/project/.env)
 if wizard_manager_port=0 sh /volume1/unpack/scripts/preinst; then exit 1; fi
 if wizard_media=/volume1/databases sh /volume1/unpack/scripts/preinst; then exit 1; fi
+ln -s /volume1/media /volume1/media-link
+if wizard_media=/volume1/media-link sh /volume1/unpack/scripts/preinst; then exit 1; fi
 test "$before" = "$(sha256sum /volume1/unpack/payload/project/.env)"
 sh /volume1/unpack/scripts/preupgrade
 unset SYNOPKG_PKGVAR SYNOPKG_PKGDEST
-SYNOPKG_PKG_STATUS=UPGRADE sh /volume1/unpack/scripts/preinst
+# DSM's package user must validate, without entering, Manager's private state folder.
+chmod 755 /volume1
+mkdir -p /volume2/manager-state
+chmod 700 /volume2/manager-state
+sed -i 's|STATE=/volume1/manager-state|STATE=/volume2/manager-state|' /volume1/@appdata/FrameleafManager/manager.env
+chown -R node:node /volume1/unpack/payload/project /volume1/unpack/payload/ui /volume1/@appdata/FrameleafManager
+SYNOPKG_PKG_STATUS=UPGRADE su -s /bin/sh node -c 'test ! -x /volume2/manager-state && sh /volume1/unpack/scripts/preinst'
+test "$(stat -c %a /volume2/manager-state)" = 700
 export SYNOPKG_PKGDEST=/volume1/unpack/payload SYNOPKG_PKGVAR=/volume1/@appdata/FrameleafManager
 sh /volume1/unpack/scripts/postupgrade
 test -d /volume1/media && test -d /volume1/databases && test -d /volume1/manager-state
