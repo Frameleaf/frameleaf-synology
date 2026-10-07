@@ -43,7 +43,9 @@ const image = process.env.MANAGER_TEST_IMAGE || 'frameleaf-manager:test';
   execFileSync('tar', ['-xf', spk, '-C', unpack]);
   const payload = path.join(unpack, 'payload'); fs.mkdirSync(payload);
   execFileSync('tar', ['-xzf', path.join(unpack, 'package.tgz'), '-C', payload]);
-  assert(fs.readFileSync(path.join(unpack, 'INFO'), 'utf8').includes('dsmuidir="ui"'));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(unpack, 'conf/resource'), 'utf8'))['csp-rule'], { conf: 'ui/csp-rule.json' });
+  const info = fs.readFileSync(path.join(unpack, 'INFO'), 'utf8');
+  assert(info.includes('dsmuidir="ui"') && info.includes('adminprotocol="https"') && info.includes('instuninst_restart_services="nginx.service"'));
   const compose = fs.readFileSync(path.join(payload, 'project/compose.yaml'), 'utf8');
   assert(compose.includes(manifest.image) && compose.includes('MANAGER_FRAME_ORIGIN') && compose.includes('read_only: true'));
   assert(!compose.includes('frameleaf-server') && !compose.includes('latest'));
@@ -84,6 +86,8 @@ cat /volume1/unpack/payload/ui/connect.json`;
   const connection = execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/volume1`,
     '--entrypoint', '/bin/sh', image, '-c', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   assert.deepEqual(JSON.parse(connection), { managerOrigin: 'https://nas.example:9443', dsmOrigin: 'https://nas.example:5001' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(payload, 'ui/csp-rule.json'), 'utf8')), { rule: { 'frame-src': [JSON.parse(connection).managerOrigin] } });
+  assert.equal(fs.statSync(path.join(payload, 'ui/csp-rule.json')).mode & 0o777, 0o644);
   const model = JSON.parse(execFileSync('docker', ['compose', '-f', path.join(payload, 'project/compose.yaml'), 'config', '--format', 'json'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   assert.equal(model.services.manager.user, '0:0', 'DSM must preserve the Manager controller identity instead of substituting the package user');
@@ -101,6 +105,6 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.deepEqual(privilege, { defaults: { 'run-as': 'package' }, username: 'FrameleafManager' }, 'Unsigned DSM packages must keep every control script unprivileged');
   console.log('PASS: authenticated SPK assembly, native UI ownership, Manager-only pinned image, read-only UI, actual preinst/postinst/upgrade scripts, invalid settings refused and host data preserved. Manager trust responses were explicit fixtures. SDK input: ' + (process.env.DSM_SDK_UI ? 'actual vendor output' : 'synthetic fixture'));
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
-  try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project/.env', '/fixture/unpack/payload/project/retained.env', '/fixture/unpack/payload/ui/connect.json', '/fixture/@appdata/FrameleafManager/manager.env'], { stdio: 'ignore' }); } catch {}
+  try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project/.env', '/fixture/unpack/payload/project/retained.env', '/fixture/unpack/payload/ui/connect.json', '/fixture/unpack/payload/ui/csp-rule.json', '/fixture/@appdata/FrameleafManager/manager.env'], { stdio: 'ignore' }); } catch {}
   fs.rmSync(directory, { recursive: true, force: true });
 });

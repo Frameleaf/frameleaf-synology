@@ -69,4 +69,5 @@ cat "$stage/project/retained.env" > "$stage/project/.env"
 # DSM does not populate SYNOPKG_PKGDEST during preinst; its package target link is stable.
 printf 'MANAGER_ORIGIN=%s\nDSM_ORIGIN=%s\nUI_HOST=/var/packages/FrameleafManager/target/manager-ui\n' "$manager_origin" "$dsm_origin" >> "$stage/project/.env"
 printf '{"managerOrigin":"%s","dsmOrigin":"%s"}\n' "$manager_origin" "$dsm_origin" > "$stage/ui/connect.json"
-chmod 644 "$stage/ui/connect.json" # Public connection metadata; no credentials or claim key.
+printf '{"rule":{"frame-src":["%s"]}}\n' "$manager_origin" > "$stage/ui/csp-rule.json"
+chmod 644 "$stage/ui/connect.json" "$stage/ui/csp-rule.json" # Public connection metadata; no credentials or claim key.
