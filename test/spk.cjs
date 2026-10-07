@@ -26,6 +26,7 @@ const run = (program, args) => {
   })).toString('base64') });
 };
 const image = process.env.MANAGER_TEST_IMAGE || 'frameleaf-manager:test';
+let statusContainerId;
 (async () => {
   const file = path.join(directory, 'manager-manifest.json'), sdk = process.env.DSM_SDK_UI || path.join(directory, 'sdk');
   fs.writeFileSync(file, JSON.stringify(manifest));
@@ -90,8 +91,23 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.deepEqual(model.services.manager.cap_add, ['DAC_OVERRIDE', 'FOWNER'], 'DSM state folders need access and private-mode changes without changing their host owner');
   assert.deepEqual(model.services.manager.cap_drop, ['ALL']);
   assert.deepEqual(model.services.manager.security_opt, ['no-new-privileges:true']);
+  statusContainerId = execFileSync('docker', ['create', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges:true', '--label', 'com.docker.compose.project=frameleaf-manager',
+    '--label', 'com.docker.compose.service=manager', '--label', 'com.docker.compose.oneoff=False',
+    '--label', 'com.docker.compose.config-hash=fixture', '--entrypoint', '/bin/sh', image, '-c', 'sleep 600'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  execFileSync('docker', ['start', statusContainerId], { stdio: 'ignore' });
+  const status = () => execFileSync('sh', [path.join(unpack, 'scripts/start-stop-status'), 'status'],
+    { env: { ...process.env, SYNOPKG_PKGDEST: payload }, stdio: 'ignore' });
+  status();
+  execFileSync('docker', ['stop', '--time', '1', statusContainerId], { stdio: 'ignore' });
+  assert.throws(status, error => error.status === 1);
+  const privilege = JSON.parse(fs.readFileSync(path.join(unpack, 'conf/privilege'), 'utf8'));
+  assert.equal(privilege.defaults['run-as'], 'package');
+  assert.deepEqual(privilege['ctrl-script'], [{ action: 'status', 'run-as': 'root' }]);
   console.log('PASS: authenticated SPK assembly, native UI ownership, Manager-only pinned image, read-only UI, actual preinst/postinst/upgrade scripts, invalid settings refused and host data preserved. Manager trust responses were explicit fixtures. SDK input: ' + (process.env.DSM_SDK_UI ? 'actual vendor output' : 'synthetic fixture'));
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
+  if (statusContainerId) execFileSync('docker', ['rm', '--force', statusContainerId], { stdio: 'ignore' });
   try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project/.env', '/fixture/unpack/payload/project/retained.env', '/fixture/unpack/payload/ui/connect.json', '/fixture/@appdata/FrameleafManager/manager.env'], { stdio: 'ignore' }); } catch {}
   fs.rmSync(directory, { recursive: true, force: true });
 });

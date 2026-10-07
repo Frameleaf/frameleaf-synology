@@ -1,1 +1,1 @@
-{"defaults":{"run-as":"package"},"username":"FrameleafManager"}
+{"defaults":{"run-as":"package"},"username":"FrameleafManager","ctrl-script":[{"action":"status","run-as":"root"}]}
