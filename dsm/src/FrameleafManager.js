@@ -4,7 +4,7 @@ SYNO.SDS.App.FrameleafManager.Instance = Vue.extend({
   data: function () { return { managerOrigin: '', error: '' }; },
   created: async function () {
     try {
-      const response = await fetch('3rdparty/FrameleafManager/connect.json', { credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch('/webman/3rdparty/FrameleafManager/connect.json', { credentials: 'same-origin', cache: 'no-store' });
       if (!response.ok) throw new Error('Package connection settings are unavailable.');
       const settings = await response.json();
       const origin = new URL(settings.managerOrigin);

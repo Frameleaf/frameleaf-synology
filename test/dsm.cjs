@@ -21,7 +21,7 @@ async function check(settings, ok = true) {
   const context = { SYNO: { SDS: { App: { FrameleafManager: {} } }, namespace: () => {} },
     Vue: { extend: value => value }, URL, location: { hostname: 'nas.example', origin: 'https://nas.example:5001' },
     fetch: async (url, options) => {
-      assert.equal(url, '3rdparty/FrameleafManager/connect.json');
+      assert.equal(new URL(url, context.location.origin + '/').pathname, '/webman/3rdparty/FrameleafManager/connect.json');
       assert.equal(options.credentials, 'same-origin');
       return { ok, json: async () => settings };
     } };
