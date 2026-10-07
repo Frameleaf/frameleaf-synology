@@ -4,7 +4,8 @@ This original Vue component uses Synology's documented `v-app-instance` and
 `v-app-window` integration, with one administrator-only application. DSM owns
 the title bar, taskbar, resize, minimize and close behavior. The inner frame
 loads the separately distributed Manager with the private `ui/` assets mounted
-read only. Manager authentication occurs inside its own HTTPS origin.
+read only. Manager authentication uses the existing DSM HTTPS origin through
+the package's `/frameleaf-manager/` route.
 
 Build this directory with the supported DSM toolkit's `Makefile.js.inc` /
 `JSCompress`; the toolkit generates the runtime UI configuration and script.
@@ -26,12 +27,24 @@ script, configuration and SPK lifecycle with `DSM_SDK_UI=/path/to/compiled-ui
 node test/dsm.cjs` and the same setting on `npm run test:packaging`. The Manager
 release responses in the packaging test remain explicit fixtures.
 
-The installer writes `connect.json` with the exact Manager and DSM HTTPS origins.
-They must use the same hostname, which preserves Manager's strict session cookie.
-Trust the Manager HTTPS certificate in the browser before opening the frame.
-The component refuses other hosts, HTTP, credentials and DSM origin aliases.
+The installer writes `connect.json` with the exact DSM HTTPS origin for both
+Manager and its parent frame. The component refuses different origins, HTTP,
+credentials and DSM origin aliases. The browser uses the existing DSM certificate.
+
+Synology's native `web-config` worker owns the package route and removes it when
+the package stops. It proxies to a loopback-only Manager port with upstream TLS
+verification and forwards only Manager's session cookie. Installer staging
+creates a local package CA; installation persists it in package appdata and
+mounts it read only. This private trust anchor lasts 100 years and is renewed
+under the same key during upgrades when fewer than ten years remain. Manager's
+separate server certificate lasts one year. The container checks it daily and
+gracefully restarts Manager with a renewed certificate 30 days before expiry,
+preserving the server key and durable state. Certificate preparation holds
+Manager's existing exclusive lock. DSM's global content security policy remains
+enabled. Both install/uninstall and start/stop request an nginx reload.
 
 Reference: [Synology's native UI packaging guide](https://help.synology.com/developer-guide/synology_package/package_tgz/launch_app.html).
+Route lifecycle: [Synology's web-config worker](https://help.synology.com/developer-guide/resource_acquisition/web_config.html).
 Source and browser checks do not establish a successful install or accepted
 Package Center listing. Retain exact DSM/Container Manager versions and actual
 desktop-window/lifecycle receipts before commercial distribution.

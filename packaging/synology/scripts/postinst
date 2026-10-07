@@ -4,3 +4,7 @@ umask 077
 [ -s "$SYNOPKG_PKGDEST/project/retained.env" ] && [ -s "$SYNOPKG_PKGDEST/ui/connect.json" ]
 cp "$SYNOPKG_PKGDEST/project/retained.env" "$SYNOPKG_PKGVAR/manager.env.tmp"
 mv "$SYNOPKG_PKGVAR/manager.env.tmp" "$SYNOPKG_PKGVAR/manager.env"
+for file in tls.crt tls.key; do
+  cp "$SYNOPKG_PKGDEST/project/$file" "$SYNOPKG_PKGVAR/$file.tmp"
+  mv "$SYNOPKG_PKGVAR/$file.tmp" "$SYNOPKG_PKGVAR/$file"
+done

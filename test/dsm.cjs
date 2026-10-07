@@ -35,14 +35,14 @@ async function check(settings, ok = true) {
   return { instance, content: rendered.children[0].children[0] };
 }
 (async () => {
-  const settings = { managerOrigin: 'https://nas.example:9443', dsmOrigin: 'https://nas.example:5001' };
+  const settings = { managerOrigin: 'https://nas.example:5001', dsmOrigin: 'https://nas.example:5001' };
   const valid = await check(settings);
   assert.equal(valid.instance.error, '');
   assert.equal(valid.content.type, 'iframe');
-  assert.equal(valid.content.properties.attrs.src, settings.managerOrigin);
+  assert.equal(valid.content.properties.attrs.src, settings.managerOrigin + '/frameleaf-manager/');
   for (const managerOrigin of ['http://nas.example:9443', 'https://other.example:9443',
     'https://user@nas.example:9443', 'https://nas.example:9443/path',
-    'https://nas.example:9443?query=1', 'https://nas.example:9443#fragment']) {
+    'https://nas.example:9443?query=1', 'https://nas.example:9443#fragment', 'https://nas.example:9443']) {
     const refused = await check({ ...settings, managerOrigin });
     assert(refused.instance.error);
     assert.equal(refused.content.type, 'p');

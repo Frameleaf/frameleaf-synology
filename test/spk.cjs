@@ -43,10 +43,13 @@ const image = process.env.MANAGER_TEST_IMAGE || 'frameleaf-manager:test';
   execFileSync('tar', ['-xf', spk, '-C', unpack]);
   const payload = path.join(unpack, 'payload'); fs.mkdirSync(payload);
   execFileSync('tar', ['-xzf', path.join(unpack, 'package.tgz'), '-C', payload]);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(unpack, 'conf/resource'), 'utf8'))['csp-rule'], { conf: 'ui/csp-rule.json' });
+  const resources = JSON.parse(fs.readFileSync(path.join(unpack, 'conf/resource'), 'utf8'));
+  assert(!resources['csp-rule'], 'Third-party packages cannot acquire the vendor-only CSP worker');
+  assert.deepEqual(resources['web-config'], { 'nginx-static-config': { enable: [{ type: 'dsm', relpath: 'project/manager.conf' }] } });
   const info = fs.readFileSync(path.join(unpack, 'INFO'), 'utf8');
-  assert(info.includes('dsmuidir="ui"') && info.includes('adminprotocol="https"') && info.includes('instuninst_restart_services="nginx.service"'));
+  assert(info.includes('dsmuidir="ui"') && info.includes('adminprotocol="https"') && info.includes('instuninst_restart_services="nginx.service"') && info.includes('startstop_restart_services="nginx.service"'));
   const compose = fs.readFileSync(path.join(payload, 'project/compose.yaml'), 'utf8');
+  assert(fs.existsSync(path.join(payload, 'project/runtime.cjs')), 'SPK must include automatic local TLS maintenance');
   assert(compose.includes(manifest.image) && compose.includes('MANAGER_FRAME_ORIGIN') && compose.includes('read_only: true'));
   assert(!compose.includes('frameleaf-server') && !compose.includes('latest'));
   assert.equal(fs.readFileSync(path.join(payload, 'manager-ui/app.js'), 'utf8'), fs.readFileSync(path.join(__dirname, '../ui/app.js'), 'utf8'));
@@ -61,8 +64,25 @@ export wizard_hostname=nas.example wizard_dsm_port=5001 wizard_manager_port=9443
 sh /volume1/unpack/scripts/preinst
 grep -qx 'UI_HOST=/var/packages/FrameleafManager/target/manager-ui' /volume1/unpack/payload/project/.env
 test ! -e /volume1/@appdata/FrameleafManager/manager.env
+test ! -e /volume1/@appdata/FrameleafManager/tls.key
 export SYNOPKG_PKGDEST=/volume1/unpack/payload
 sh /volume1/unpack/scripts/postinst
+tls_before=$(sha256sum /volume1/unpack/payload/project/tls.crt /volume1/unpack/payload/project/tls.key)
+test "$(stat -c %a /volume1/@appdata/FrameleafManager/tls.key)" = 600
+mv /volume1/@appdata/FrameleafManager/tls.key /volume1/@appdata/FrameleafManager/tls.key.saved
+ln -s tls.key.saved /volume1/@appdata/FrameleafManager/tls.key
+if sh /volume1/unpack/scripts/preinst; then exit 1; fi
+rm /volume1/@appdata/FrameleafManager/tls.key
+mv /volume1/@appdata/FrameleafManager/tls.key.saved /volume1/@appdata/FrameleafManager/tls.key
+# Expired local TLS recovers during upgrade without rotating its validated private key.
+openssl x509 -in /volume1/@appdata/FrameleafManager/tls.crt -signkey /volume1/@appdata/FrameleafManager/tls.key -not_before 20200101000000Z -not_after 20210101000000Z -out /volume1/@appdata/FrameleafManager/tls.expired.crt 2>/dev/null
+mv /volume1/@appdata/FrameleafManager/tls.expired.crt /volume1/@appdata/FrameleafManager/tls.crt
+if openssl verify -CAfile /volume1/@appdata/FrameleafManager/tls.crt /volume1/@appdata/FrameleafManager/tls.crt >/dev/null 2>&1; then exit 1; fi
+sh /volume1/unpack/scripts/preinst
+openssl x509 -in /volume1/unpack/payload/project/tls.crt -checkend 2592000 -noout >/dev/null
+cmp /volume1/unpack/payload/project/tls.key /volume1/@appdata/FrameleafManager/tls.key
+sh /volume1/unpack/scripts/postinst
+tls_before=$(sha256sum /volume1/unpack/payload/project/tls.crt /volume1/unpack/payload/project/tls.key)
 before=$(sha256sum /volume1/unpack/payload/project/.env)
 if wizard_manager_port=0 sh /volume1/unpack/scripts/preinst; then exit 1; fi
 if wizard_media=/volume1/databases sh /volume1/unpack/scripts/preinst; then exit 1; fi
@@ -78,6 +98,7 @@ chmod 700 /volume2/manager-state
 sed -i 's|STATE=/volume1/manager-state|STATE=/volume2/manager-state|' /volume1/@appdata/FrameleafManager/manager.env
 chown -R node:node /volume1/unpack/payload/project /volume1/unpack/payload/ui /volume1/@appdata/FrameleafManager
 SYNOPKG_PKG_STATUS=UPGRADE su -s /bin/sh node -c 'test ! -x /volume2/manager-state && sh /volume1/unpack/scripts/preinst'
+test "$tls_before" = "$(sha256sum /volume1/unpack/payload/project/tls.crt /volume1/unpack/payload/project/tls.key)"
 test "$(stat -c %a /volume2/manager-state)" = 700
 export SYNOPKG_PKGDEST=/volume1/unpack/payload SYNOPKG_PKGVAR=/volume1/@appdata/FrameleafManager
 sh /volume1/unpack/scripts/postupgrade
@@ -85,12 +106,20 @@ test -d /volume1/media && test -d /volume1/databases && test -d /volume1/manager
 cat /volume1/unpack/payload/ui/connect.json`;
   const connection = execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/volume1`,
     '--entrypoint', '/bin/sh', image, '-c', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  assert.deepEqual(JSON.parse(connection), { managerOrigin: 'https://nas.example:9443', dsmOrigin: 'https://nas.example:5001' });
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(payload, 'ui/csp-rule.json'), 'utf8')), { rule: { 'frame-src': [JSON.parse(connection).managerOrigin] } });
-  assert.equal(fs.statSync(path.join(payload, 'ui/csp-rule.json')).mode & 0o777, 0o644);
+  assert.deepEqual(JSON.parse(connection), { managerOrigin: 'https://nas.example:5001', dsmOrigin: 'https://nas.example:5001' });
+  const proxy = fs.readFileSync(path.join(payload, 'project/manager.conf'), 'utf8');
+  assert(proxy.includes('location ^~ /frameleaf-manager/') && proxy.includes('proxy_ssl_verify on;') && proxy.includes('proxy_ssl_name nas.example;'));
+  assert(proxy.includes('proxy_ssl_trusted_certificate /var/packages/FrameleafManager/target/project/tls.crt;'));
+  assert(proxy.includes('proxy_set_header Cookie $frameleaf_manager_cookie;') && proxy.includes('__Host-frameleaf-manager=[0-9a-f]{64}'));
+  assert.equal(fs.statSync(path.join(payload, 'project/tls.key')).mode & 0o777, 0o600);
   const model = JSON.parse(execFileSync('docker', ['compose', '-f', path.join(payload, 'project/compose.yaml'), 'config', '--format', 'json'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   assert.equal(model.services.manager.user, '0:0', 'DSM must preserve the Manager controller identity instead of substituting the package user');
+  assert.equal(model.services.manager.environment.MANAGER_ORIGIN, 'https://nas.example:5001');
+  assert.equal(model.services.manager.ports[0].host_ip, '127.0.0.1');
+  assert.deepEqual(model.services.manager.entrypoint.slice(0, 2), ['/bin/sh', '-c']);
+  assert(model.services.manager.entrypoint[2].includes('flock --nonblock --no-fork') && model.services.manager.entrypoint[2].includes('node /run/frameleaf-runtime.cjs'));
+  for (const name of ['ca.crt', 'ca.key']) assert(model.services.manager.volumes.some(v => v.target === '/run/frameleaf-tls/' + name && v.read_only && v.bind.create_host_path === false));
   assert.deepEqual(model.services.manager.cap_add, ['DAC_OVERRIDE', 'FOWNER'], 'DSM state folders need access and private-mode changes without changing their host owner');
   assert.deepEqual(model.services.manager.cap_drop, ['ALL']);
   assert.deepEqual(model.services.manager.security_opt, ['no-new-privileges:true']);
@@ -105,6 +134,6 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.deepEqual(privilege, { defaults: { 'run-as': 'package' }, username: 'FrameleafManager' }, 'Unsigned DSM packages must keep every control script unprivileged');
   console.log('PASS: authenticated SPK assembly, native UI ownership, Manager-only pinned image, read-only UI, actual preinst/postinst/upgrade scripts, invalid settings refused and host data preserved. Manager trust responses were explicit fixtures. SDK input: ' + (process.env.DSM_SDK_UI ? 'actual vendor output' : 'synthetic fixture'));
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
-  try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project/.env', '/fixture/unpack/payload/project/retained.env', '/fixture/unpack/payload/ui/connect.json', '/fixture/unpack/payload/ui/csp-rule.json', '/fixture/@appdata/FrameleafManager/manager.env'], { stdio: 'ignore' }); } catch {}
+  try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project', '/fixture/unpack/payload/ui/connect.json', '/fixture/@appdata/FrameleafManager'], { stdio: 'ignore' }); } catch {}
   fs.rmSync(directory, { recursive: true, force: true });
 });

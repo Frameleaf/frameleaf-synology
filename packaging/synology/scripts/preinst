@@ -60,14 +60,53 @@ done
 wizard_hostname=$(printf '%s' "$wizard_hostname" | LC_ALL=C tr '[:upper:]' '[:lower:]')
 dsm_origin="https://$wizard_hostname:$wizard_dsm_port"
 [ "$wizard_dsm_port" != 443 ] || dsm_origin="https://$wizard_hostname"
-manager_origin="https://$wizard_hostname:$wizard_manager_port"
+manager_origin=$dsm_origin
 {
   printf 'STATE=%s\nMEDIA=%s\nDATABASES=%s\nBACKUPS=%s\n' "$wizard_state" "$wizard_media" "$wizard_databases" "$wizard_backups"
   printf 'HOSTNAME=%s\nDSM_PORT=%s\nMANAGER_PORT=%s\n' "$wizard_hostname" "$wizard_dsm_port" "$wizard_manager_port"
 } > "$stage/project/retained.env"
 cat "$stage/project/retained.env" > "$stage/project/.env"
 # DSM does not populate SYNOPKG_PKGDEST during preinst; its package target link is stable.
-printf 'MANAGER_ORIGIN=%s\nDSM_ORIGIN=%s\nUI_HOST=/var/packages/FrameleafManager/target/manager-ui\n' "$manager_origin" "$dsm_origin" >> "$stage/project/.env"
+printf 'MANAGER_ORIGIN=%s\nDSM_ORIGIN=%s\nUI_HOST=/var/packages/FrameleafManager/target/manager-ui\nTLS_HOST=/var/packages/FrameleafManager/target/project\n' "$manager_origin" "$dsm_origin" >> "$stage/project/.env"
 printf '{"managerOrigin":"%s","dsmOrigin":"%s"}\n' "$manager_origin" "$dsm_origin" > "$stage/ui/connect.json"
-printf '{"rule":{"frame-src":["%s"]}}\n' "$manager_origin" > "$stage/ui/csp-rule.json"
-chmod 644 "$stage/ui/connect.json" "$stage/ui/csp-rule.json" # Public connection metadata; no credentials or claim key.
+chmod 644 "$stage/ui/connect.json" # Public connection metadata; no credentials or claim key.
+# Prepare TLS in installer staging; persist it only after DSM creates package appdata.
+tls_var="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGDEST_VOL:?Missing DSM package volume}/@appdata/FrameleafManager}"
+san="DNS:$wizard_hostname"
+case "$wizard_hostname" in *[!0-9.]* ) ;; *) san="$san,IP:$wizard_hostname" ;; esac
+if [ -e "$tls_var/tls.crt" ] || [ -L "$tls_var/tls.crt" ] || [ -e "$tls_var/tls.key" ] || [ -L "$tls_var/tls.key" ]; then
+  [ -f "$tls_var/tls.crt" ] && [ ! -L "$tls_var/tls.crt" ] &&
+    [ -f "$tls_var/tls.key" ] && [ ! -L "$tls_var/tls.key" ] || exit 1
+  cp "$tls_var/tls.crt" "$stage/project/tls.crt"
+  cp "$tls_var/tls.key" "$stage/project/tls.key"
+else
+  openssl req -x509 -newkey rsa:3072 -nodes -days 36500 -keyout "$stage/project/tls.key" \
+    -out "$stage/project/tls.crt" -subj "/CN=$wizard_hostname" -addext "subjectAltName=$san" \
+    -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
+fi
+# Validate retained identity before renewing an expiring or expired local certificate.
+openssl verify -no_check_time -CAfile "$stage/project/tls.crt" -verify_hostname "$wizard_hostname" "$stage/project/tls.crt" >/dev/null
+[ "$(openssl x509 -in "$stage/project/tls.crt" -pubkey -noout)" = "$(openssl pkey -in "$stage/project/tls.key" -pubout)" ] || exit 1
+if ! openssl x509 -in "$stage/project/tls.crt" -checkend 315360000 -noout >/dev/null; then
+  openssl req -new -x509 -key "$stage/project/tls.key" -days 36500 -out "$stage/project/tls.crt" \
+    -subj "/CN=$wizard_hostname" -addext "subjectAltName=$san" \
+    -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
+fi
+openssl verify -CAfile "$stage/project/tls.crt" -verify_hostname "$wizard_hostname" "$stage/project/tls.crt" >/dev/null
+chmod 644 "$stage/project/tls.crt"
+chmod 600 "$stage/project/tls.key"
+cat > "$stage/project/manager.conf" <<EOF
+location ^~ /frameleaf-manager/ {
+    if (\$scheme != https) { return 403; }
+    set \$frameleaf_manager_cookie "";
+    if (\$http_cookie ~ "(?:^|;[ ]*)(__Host-frameleaf-manager=[0-9a-f]{64})(?:;|$)") { set \$frameleaf_manager_cookie \$1; }
+    proxy_set_header Cookie \$frameleaf_manager_cookie;
+    proxy_set_header Host \$http_host;
+    proxy_pass https://127.0.0.1:$wizard_manager_port/;
+    proxy_ssl_server_name on;
+    proxy_ssl_name $wizard_hostname;
+    proxy_ssl_verify on;
+    proxy_ssl_trusted_certificate /var/packages/FrameleafManager/target/project/tls.crt;
+}
+EOF
+chmod 644 "$stage/project/manager.conf"

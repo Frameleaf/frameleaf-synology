@@ -7,6 +7,6 @@
     {"key":"wizard_backups","desc":"Encrypted database backup folder","defaultValue":"/volume1/frameleaf/backups","validator":{"allowBlank":false}},
     {"key":"wizard_hostname","desc":"NAS HTTPS hostname or IPv4 address (same host used to open DSM)","validator":{"allowBlank":false}},
     {"key":"wizard_dsm_port","desc":"DSM HTTPS port","defaultValue":"5001","validator":{"allowBlank":false}},
-    {"key":"wizard_manager_port","desc":"Manager HTTPS port","defaultValue":"9443","validator":{"allowBlank":false}}
+    {"key":"wizard_manager_port","desc":"Manager connection port (local to the NAS)","defaultValue":"9443","validator":{"allowBlank":false}}
   ]}]
 }]

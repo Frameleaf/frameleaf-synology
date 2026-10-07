@@ -18,7 +18,7 @@ function dialog(title, body) {
   if (!$('#dialog').open) $('#dialog').showModal();
 }
 async function api(path, body, download = false) {
-  const response = await fetch(`/manager-api/${path}`, {
+  const response = await fetch(`manager-api/${path}`, {
     method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
     headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrf },
     body: body === undefined ? undefined : JSON.stringify(body),

@@ -42,6 +42,7 @@ async function buildSpk(manifestFile, sdkUi, output, version, verification = {})
     const compose = fs.readFileSync(path.join(source, 'compose.yaml.in'), 'utf8').replace('@MANAGER_REF@', manifest.image);
     assert(!/@[A-Z_]+@/.test(compose));
     fs.writeFileSync(path.join(payload, 'project/compose.yaml'), compose);
+    fs.copyFileSync(path.join(source, 'runtime.cjs'), path.join(payload, 'project/runtime.cjs'));
     fs.writeFileSync(path.join(payload, 'project/manager-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     execFileSync('tar', ['-czf', path.join(stage, 'package.tgz'), '-C', payload, '.']);
     fs.mkdirSync(output, { recursive: true });

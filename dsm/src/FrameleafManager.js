@@ -9,7 +9,7 @@ SYNO.SDS.App.FrameleafManager.Instance = Vue.extend({
       const settings = await response.json();
       const origin = new URL(settings.managerOrigin);
       if (origin.protocol !== 'https:' || origin.origin !== settings.managerOrigin || origin.pathname !== '/' ||
-          origin.username || origin.password || origin.hostname !== location.hostname || settings.dsmOrigin !== location.origin)
+          origin.username || origin.password || origin.origin !== location.origin || settings.dsmOrigin !== location.origin)
         throw new Error('Open DSM using the HTTPS hostname and port configured during installation.');
       this.managerOrigin = origin.origin;
     } catch (error) { this.error = error.message; }
@@ -17,7 +17,7 @@ SYNO.SDS.App.FrameleafManager.Instance = Vue.extend({
   render: function (h) {
     const content = this.error ? h('p', { attrs: { role: 'alert' } }, this.error) :
       this.managerOrigin ? h('iframe', {
-        attrs: { src: this.managerOrigin, title: 'Frameleaf Manager', referrerpolicy: 'no-referrer',
+        attrs: { src: this.managerOrigin + '/frameleaf-manager/', title: 'Frameleaf Manager', referrerpolicy: 'no-referrer',
           sandbox: 'allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox' },
         class: 'frameleaf-manager-frame',
       }) : h('p', 'Connecting to Manager…');

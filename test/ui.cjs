@@ -7,6 +7,8 @@ const calls = [];
 let signedIn = false, running = true, unlocked = false;
 let installation = { name: 'Home library', release: 'frameleaf-v3.1.0-1', databasePath: '/volume1/docker/databases/new', mounts: [{ source: '/volume1/photos', target: '/data', readOnly: false }] };
 const server = http.createServer(async (request, response) => {
+  if (!request.url.startsWith('/frameleaf-manager/')) { response.writeHead(404); response.end(); return; }
+  request.url = request.url.slice('/frameleaf-manager'.length);
   if (!request.url.startsWith('/manager-api/')) {
     const names = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css'], ['/assets/frameleaf-logo-light.svg', 'assets/frameleaf-logo-light.svg']]);
     const name = names.get(request.url);
@@ -48,7 +50,7 @@ let base;
     const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(base);
+    await page.goto(base + '/frameleaf-manager/');
     await page.getByLabel('Password', { exact: true }).fill('fixture administrator password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();

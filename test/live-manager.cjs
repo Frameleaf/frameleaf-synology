@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const https = require('node:https');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { chromium } = require('playwright');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'synology-manager-'));
 const name = `synology-manager-test-${process.pid}`;
@@ -26,19 +26,29 @@ let server, browser;
   fs.symlinkSync(path.join(directory, 'synthetic-private.txt'), path.join(directory, 'ui/exposed.txt'));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout',
     path.join(directory, 'key.pem'), '-out', path.join(directory, 'cert.pem'), '-subj', '/CN=127.0.0.1'], { stdio: 'ignore' });
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '36500', '-keyout',
+    path.join(directory, 'ca.key'), '-out', path.join(directory, 'ca.crt'), '-subj', '/CN=Fixture package CA',
+    '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign'], { stdio: 'ignore' });
+  // Accelerate only the production daily TLS interval inside this disposable fixture.
+  fs.writeFileSync(path.join(directory, 'tls-timer-fixture.cjs'), 'const nativeInterval = global.setInterval; global.setInterval = (callback, delay, ...args) => nativeInterval(callback, delay === 86400000 ? 250 : delay, ...args);\n');
   server = https.createServer({ key: fs.readFileSync(path.join(directory, 'key.pem')), cert: fs.readFileSync(path.join(directory, 'cert.pem')) }, (_, response) => {
     response.setHeader('Content-Type', 'text/html');
     response.end(`<iframe title="Manager" src="${origin}" style="width:100%;height:850px"></iframe>`);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const dsmOrigin = `https://127.0.0.1:${server.address().port}`;
-  docker('run', '-d', '--name', name, '-p', '127.0.0.1:19444:9443',
+  docker('run', '-d', '--name', name, '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE', '--cap-add', 'FOWNER',
+    '--security-opt', 'no-new-privileges:true', '--restart', 'unless-stopped', '--entrypoint', 'flock', '-p', '127.0.0.1:19444:9443',
     '--mount', `type=bind,source=${directory},target=${directory}`,
     '--mount', `type=bind,source=${directory}/ui,target=/run/frameleaf-ui,readonly`,
+    '--mount', `type=bind,source=${directory}/ca.crt,target=/run/frameleaf-tls/ca.crt,readonly`,
+    '--mount', `type=bind,source=${directory}/ca.key,target=/run/frameleaf-tls/ca.key,readonly`,
+    '--mount', `type=bind,source=${path.resolve(__dirname, '../packaging/synology/runtime.cjs')},target=/run/frameleaf-runtime.cjs,readonly`,
     '-e', `MANAGER_DATA=${directory}/state`, '-e', `MANAGER_BACKUP_ROOT=${directory}/backups`,
     '-e', `MANAGER_DATABASE_ROOTS=${directory}/databases`, '-e', `MANAGER_STORAGE_ROOTS=${directory}/media`,
     '-e', `MANAGER_ORIGIN=${origin}`, '-e', `MANAGER_FRAME_ORIGIN=${dsmOrigin}`,
-    '-e', 'MANAGER_UI_DIRECTORY=/run/frameleaf-ui', image);
+    '-e', 'MANAGER_UI_DIRECTORY=/run/frameleaf-ui', image, '--nonblock', '--no-fork', `${directory}/state/manager.lock`,
+    'node', '--require', `${directory}/tls-timer-fixture.cjs`, '/run/frameleaf-runtime.cjs');
   let status;
   for (let i = 0; i < 30; i++) {
     status = await request('status').catch(() => null);
@@ -47,6 +57,15 @@ let server, browser;
   }
   assert.equal(status?.status, 200);
   assert(status.headers['content-security-policy'].includes(`frame-ancestors ${dsmOrigin};`));
+  fs.mkdirSync(path.join(directory, 'invalid-tls'));
+  docker('exec', name, 'cp', `${directory}/state/tls.crt`, `${directory}/invalid-tls/tls.crt`);
+  docker('exec', name, 'openssl', 'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-out', `${directory}/invalid-tls/tls.key`);
+  assert.throws(() => docker('exec', '-e', `MANAGER_DATA=${directory}/invalid-tls`, name, 'node', '/run/frameleaf-runtime.cjs'),
+    error => error.status === 1 && error.stderr.toString().includes('TLS certificate and key do not match'));
+  docker('exec', name, 'rm', `${directory}/invalid-tls/tls.key`);
+  docker('exec', name, 'ln', '-s', `${directory}/state/tls.key`, `${directory}/invalid-tls/tls.key`);
+  assert.throws(() => docker('exec', '-e', `MANAGER_DATA=${directory}/invalid-tls`, name, 'node', '/run/frameleaf-runtime.cjs'),
+    error => error.status === 1 && error.stderr.toString().includes('TLS files must be regular files'));
   const exposed = await new Promise((resolve, reject) => {
     https.get(`${origin}/exposed.txt`, { rejectUnauthorized: false }, response => {
       let body = ''; response.on('data', chunk => body += chunk);
@@ -72,10 +91,52 @@ let server, browser;
   await frame.getByRole('button', { name: 'Sign out', exact: true }).click();
   await frame.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  console.log('PASS: read-only private UI, symlink escape refused, real HTTPS claim, strict-cookie sign in inside an allowed HTTPS frame, parent-origin POST refusal and sign out.');
-})().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
+  assert.throws(() => docker('exec', name, 'flock', '--nonblock', `${directory}/state/manager.lock`, 'true'), error => error.status === 1);
+  const keyBefore = docker('exec', name, 'sha256sum', `${directory}/state/tls.key`);
+  const pending = JSON.parse(docker('exec', name, 'node', '--input-type=module', '-e',
+    `import { Store } from '/app/manager/build/store.js'; const store = new Store(${JSON.stringify(directory + '/state')}); const operation = store.start('backup', 'native-tls-restart-fixture', { fixture: true }).operation; store.close(); console.log(JSON.stringify(operation));`));
+  // Docker activates restart policy only after at least ten seconds of successful runtime.
+  await new Promise(resolve => setTimeout(resolve, 11000));
+  docker('exec', name, 'openssl', 'x509', '-in', `${directory}/state/tls.crt`, '-signkey', `${directory}/state/tls.key`,
+    '-days', '1', '-out', `${directory}/state/near-expiry.crt`);
+  docker('exec', name, 'mv', `${directory}/state/near-expiry.crt`, `${directory}/state/tls.crt`);
+  let restarted = false;
+  for (let i = 0; i < 40; i++) {
+    const count = Number(docker('inspect', '--format', '{{.RestartCount}}', name).trim());
+    const healthy = await request('status').catch(() => null);
+    if (count >= 1 && healthy?.status === 200) { restarted = true; break; }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  assert(restarted, 'Daily TLS maintenance must renew through Docker automatic restart');
+  assert.equal(docker('exec', name, 'sha256sum', `${directory}/state/tls.key`), keyBefore);
+  docker('exec', name, 'openssl', 'verify', '-CAfile', '/run/frameleaf-tls/ca.crt', '-verify_hostname', '127.0.0.1', '-purpose', 'sslserver', `${directory}/state/tls.crt`);
+  const verifiedStatus = await new Promise((resolve, reject) => {
+    https.get(`${origin}/manager-api/status`, { ca: fs.readFileSync(path.join(directory, 'ca.crt')) }, response => {
+      response.resume(); response.on('end', () => resolve(response.statusCode));
+    }).on('error', reject);
+  });
+  assert.equal(verifiedStatus, 200);
+  const recovered = JSON.parse(docker('exec', name, 'node', '--input-type=module', '-e',
+    `import { Store } from '/app/manager/build/store.js'; const store = new Store(${JSON.stringify(directory + '/state')}); const operation = store.history().find(value => value.id === ${JSON.stringify(pending.id)}); const active = store.db.prepare('SELECT active FROM operations WHERE id=?').get(operation.id).active; store.close(); console.log(JSON.stringify({ operation, active }));`));
+  assert.equal(recovered.operation.state, 'interrupted');
+  assert.equal(recovered.operation.error, 'operation_interrupted');
+  assert.equal(recovered.active, 1, 'Interrupted operation must retain durable ownership');
+  await page.reload();
+  await frame.getByLabel('Password', { exact: true }).fill(password);
+  await frame.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await frame.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+  console.log('PASS: read-only private UI, symlink escape refused, real HTTPS claim, strict-cookie sign in inside an allowed HTTPS frame, parent-origin POST refusal and sign out; automatic TLS renewal with verified CA, retained key/admin and durable interrupted-operation ownership.');
+})().catch(error => {
+  console.error(error);
+  try {
+    const logs = spawnSync('docker', ['logs', '--tail', '30', name], { encoding: 'utf8' });
+    console.error(logs.stdout, logs.stderr);
+    console.error(docker('inspect', '--format', '{{json .State}} {{.RestartCount}}', name));
+  } catch {}
+  process.exitCode = 1;
+}).finally(async () => {
   await browser?.close(); server?.close();
   try { docker('rm', '-f', name); } catch {}
-  try { docker('run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/state'); } catch {}
+  try { docker('run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/state', '/fixture/invalid-tls'); } catch {}
   fs.rmSync(directory, { recursive: true, force: true });
 });

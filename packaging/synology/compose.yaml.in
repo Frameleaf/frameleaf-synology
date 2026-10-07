@@ -3,12 +3,14 @@ services:
     image: @MANAGER_REF@
     user: "0:0" # Otherwise DSM substitutes its restricted package user for the controller.
     restart: unless-stopped
+    stop_grace_period: 30s
+    entrypoint: ['/bin/sh', '-c', 'umask 077; mkdir -p "$$MANAGER_DATA"; exec flock --nonblock --no-fork "$$MANAGER_DATA/manager.lock" node /run/frameleaf-runtime.cjs']
     labels:
       app.frameleaf.manager.role: controller
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     cap_add: [DAC_OVERRIDE, FOWNER] # Access and secure DSM state folders without changing their host owner.
-    ports: ['${MANAGER_PORT}:9443']
+    ports: ['127.0.0.1:${MANAGER_PORT}:9443']
     environment:
       MANAGER_ORIGIN: ${MANAGER_ORIGIN}
       MANAGER_FRAME_ORIGIN: ${DSM_ORIGIN}
@@ -29,6 +31,21 @@ services:
       - type: bind
         source: ${UI_HOST}
         target: /run/frameleaf-ui
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${TLS_HOST}/tls.crt
+        target: /run/frameleaf-tls/ca.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${TLS_HOST}/tls.key
+        target: /run/frameleaf-tls/ca.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${TLS_HOST}/runtime.cjs
+        target: /run/frameleaf-runtime.cjs
         read_only: true
         bind: {create_host_path: false}
       - type: bind
