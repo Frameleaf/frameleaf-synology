@@ -58,7 +58,7 @@ for port in "${wizard_dsm_port:-}" "${wizard_manager_port:-}"; do
   [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
 done
 [ "$wizard_manager_port" -ge 1024 ] && [ "$wizard_manager_port" != "$wizard_dsm_port" ] || exit 1
-wizard_hostname=$(printf '%s' "$wizard_hostname" | tr 'A-Z' 'a-z')
+wizard_hostname=$(printf '%s' "$wizard_hostname" | LC_ALL=C tr '[:upper:]' '[:lower:]')
 dsm_origin="https://$wizard_hostname:$wizard_dsm_port"
 [ "$wizard_dsm_port" != 443 ] || dsm_origin="https://$wizard_hostname"
 manager_origin="https://$wizard_hostname:$wizard_manager_port"
