@@ -34,12 +34,12 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ${TLS_HOST}/tls.crt
+        source: ${TLS_HOST}/ca.crt
         target: /run/frameleaf-tls/ca.crt
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ${TLS_HOST}/tls.key
+        source: ${TLS_HOST}/ca.key
         target: /run/frameleaf-tls/ca.key
         read_only: true
         bind: {create_host_path: false}

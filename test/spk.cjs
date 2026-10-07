@@ -61,28 +61,34 @@ unset SYNOPKG_PKGDEST
 export SYNOPKG_PKGINST_TEMP_DIR=/volume1/unpack/payload SYNOPKG_PKGVAR=/volume1/@appdata/FrameleafManager SYNOPKG_PKGDEST_VOL=/volume1
 export wizard_state=/volume1/manager-state wizard_media=/volume1/media wizard_databases=/volume1/databases wizard_backups=/volume1/backups
 export wizard_hostname=nas.example wizard_dsm_port=5001 wizard_manager_port=9443
+# Legacy server certificates may be issued by another CA; they are not package trust anchors.
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout /volume1/legacy-ca.key -out /volume1/legacy-ca.crt -subj /CN=legacy-issuer -addext basicConstraints=critical,CA:TRUE 2>/dev/null
+openssl req -new -newkey rsa:2048 -nodes -keyout /volume1/@appdata/FrameleafManager/tls.key -out /volume1/legacy.csr -subj /CN=nas.example -addext subjectAltName=DNS:nas.example 2>/dev/null
+openssl x509 -req -in /volume1/legacy.csr -CA /volume1/legacy-ca.crt -CAkey /volume1/legacy-ca.key -set_serial 1 -days 365 -copy_extensions copy -out /volume1/@appdata/FrameleafManager/tls.crt 2>/dev/null
+legacy_before=$(sha256sum /volume1/@appdata/FrameleafManager/tls.crt /volume1/@appdata/FrameleafManager/tls.key)
 sh /volume1/unpack/scripts/preinst
 grep -qx 'UI_HOST=/var/packages/FrameleafManager/target/manager-ui' /volume1/unpack/payload/project/.env
 test ! -e /volume1/@appdata/FrameleafManager/manager.env
-test ! -e /volume1/@appdata/FrameleafManager/tls.key
+test ! -e /volume1/@appdata/FrameleafManager/ca.key
 export SYNOPKG_PKGDEST=/volume1/unpack/payload
 sh /volume1/unpack/scripts/postinst
-tls_before=$(sha256sum /volume1/unpack/payload/project/tls.crt /volume1/unpack/payload/project/tls.key)
-test "$(stat -c %a /volume1/@appdata/FrameleafManager/tls.key)" = 600
-mv /volume1/@appdata/FrameleafManager/tls.key /volume1/@appdata/FrameleafManager/tls.key.saved
-ln -s tls.key.saved /volume1/@appdata/FrameleafManager/tls.key
+test "$legacy_before" = "$(sha256sum /volume1/@appdata/FrameleafManager/tls.crt /volume1/@appdata/FrameleafManager/tls.key)"
+tls_before=$(sha256sum /volume1/unpack/payload/project/ca.crt /volume1/unpack/payload/project/ca.key)
+test "$(stat -c %a /volume1/@appdata/FrameleafManager/ca.key)" = 600
+mv /volume1/@appdata/FrameleafManager/ca.key /volume1/@appdata/FrameleafManager/ca.key.saved
+ln -s ca.key.saved /volume1/@appdata/FrameleafManager/ca.key
 if sh /volume1/unpack/scripts/preinst; then exit 1; fi
-rm /volume1/@appdata/FrameleafManager/tls.key
-mv /volume1/@appdata/FrameleafManager/tls.key.saved /volume1/@appdata/FrameleafManager/tls.key
+rm /volume1/@appdata/FrameleafManager/ca.key
+mv /volume1/@appdata/FrameleafManager/ca.key.saved /volume1/@appdata/FrameleafManager/ca.key
 # Expired local TLS recovers during upgrade without rotating its validated private key.
-openssl x509 -in /volume1/@appdata/FrameleafManager/tls.crt -signkey /volume1/@appdata/FrameleafManager/tls.key -not_before 20200101000000Z -not_after 20210101000000Z -out /volume1/@appdata/FrameleafManager/tls.expired.crt 2>/dev/null
-mv /volume1/@appdata/FrameleafManager/tls.expired.crt /volume1/@appdata/FrameleafManager/tls.crt
-if openssl verify -CAfile /volume1/@appdata/FrameleafManager/tls.crt /volume1/@appdata/FrameleafManager/tls.crt >/dev/null 2>&1; then exit 1; fi
+openssl x509 -in /volume1/@appdata/FrameleafManager/ca.crt -signkey /volume1/@appdata/FrameleafManager/ca.key -not_before 20200101000000Z -not_after 20210101000000Z -out /volume1/@appdata/FrameleafManager/ca.expired.crt 2>/dev/null
+mv /volume1/@appdata/FrameleafManager/ca.expired.crt /volume1/@appdata/FrameleafManager/ca.crt
+if openssl verify -CAfile /volume1/@appdata/FrameleafManager/ca.crt /volume1/@appdata/FrameleafManager/ca.crt >/dev/null 2>&1; then exit 1; fi
 sh /volume1/unpack/scripts/preinst
-openssl x509 -in /volume1/unpack/payload/project/tls.crt -checkend 2592000 -noout >/dev/null
-cmp /volume1/unpack/payload/project/tls.key /volume1/@appdata/FrameleafManager/tls.key
+openssl x509 -in /volume1/unpack/payload/project/ca.crt -checkend 2592000 -noout >/dev/null
+cmp /volume1/unpack/payload/project/ca.key /volume1/@appdata/FrameleafManager/ca.key
 sh /volume1/unpack/scripts/postinst
-tls_before=$(sha256sum /volume1/unpack/payload/project/tls.crt /volume1/unpack/payload/project/tls.key)
+tls_before=$(sha256sum /volume1/unpack/payload/project/ca.crt /volume1/unpack/payload/project/ca.key)
 before=$(sha256sum /volume1/unpack/payload/project/.env)
 if wizard_manager_port=0 sh /volume1/unpack/scripts/preinst; then exit 1; fi
 if wizard_media=/volume1/databases sh /volume1/unpack/scripts/preinst; then exit 1; fi
@@ -98,7 +104,8 @@ chmod 700 /volume2/manager-state
 sed -i 's|STATE=/volume1/manager-state|STATE=/volume2/manager-state|' /volume1/@appdata/FrameleafManager/manager.env
 chown -R node:node /volume1/unpack/payload/project /volume1/unpack/payload/ui /volume1/@appdata/FrameleafManager
 SYNOPKG_PKG_STATUS=UPGRADE su -s /bin/sh node -c 'test ! -x /volume2/manager-state && sh /volume1/unpack/scripts/preinst'
-test "$tls_before" = "$(sha256sum /volume1/unpack/payload/project/tls.crt /volume1/unpack/payload/project/tls.key)"
+test "$tls_before" = "$(sha256sum /volume1/unpack/payload/project/ca.crt /volume1/unpack/payload/project/ca.key)"
+test "$legacy_before" = "$(sha256sum /volume1/@appdata/FrameleafManager/tls.crt /volume1/@appdata/FrameleafManager/tls.key)"
 test "$(stat -c %a /volume2/manager-state)" = 700
 export SYNOPKG_PKGDEST=/volume1/unpack/payload SYNOPKG_PKGVAR=/volume1/@appdata/FrameleafManager
 sh /volume1/unpack/scripts/postupgrade
@@ -109,9 +116,9 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.deepEqual(JSON.parse(connection), { managerOrigin: 'https://nas.example:5001', dsmOrigin: 'https://nas.example:5001' });
   const proxy = fs.readFileSync(path.join(payload, 'project/manager.conf'), 'utf8');
   assert(proxy.includes('location ^~ /frameleaf-manager/') && proxy.includes('proxy_ssl_verify on;') && proxy.includes('proxy_ssl_name nas.example;'));
-  assert(proxy.includes('proxy_ssl_trusted_certificate /var/packages/FrameleafManager/target/project/tls.crt;'));
+  assert(proxy.includes('proxy_ssl_trusted_certificate /var/packages/FrameleafManager/target/project/ca.crt;'));
   assert(proxy.includes('proxy_set_header Cookie $frameleaf_manager_cookie;') && proxy.includes('__Host-frameleaf-manager=[0-9a-f]{64}'));
-  assert.equal(fs.statSync(path.join(payload, 'project/tls.key')).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.join(payload, 'project/ca.key')).mode & 0o777, 0o600);
   const model = JSON.parse(execFileSync('docker', ['compose', '-f', path.join(payload, 'project/compose.yaml'), 'config', '--format', 'json'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   assert.equal(model.services.manager.user, '0:0', 'DSM must preserve the Manager controller identity instead of substituting the package user');

@@ -35,7 +35,8 @@ Synology's native `web-config` worker owns the package route and removes it when
 the package stops. It proxies to a loopback-only Manager port with upstream TLS
 verification and forwards only Manager's session cookie. Installer staging
 creates a local package CA; installation persists it in package appdata and
-mounts it read only. This private trust anchor lasts 100 years and is renewed
+mounts it read only. Its `ca.crt` and `ca.key` files are separate from legacy
+server certificates. This private trust anchor lasts 100 years and is renewed
 under the same key during upgrades when fewer than ten years remain. Manager's
 separate server certificate lasts one year. The container checks it daily and
 gracefully restarts Manager with a renewed certificate 30 days before expiry,
