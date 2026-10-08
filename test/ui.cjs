@@ -10,7 +10,7 @@ const server = http.createServer(async (request, response) => {
   if (request.url === '/webman/3rdparty/FrameleafManager/setup.cgi') {
     let raw = ''; for await (const chunk of request) raw += chunk;
     const input = JSON.parse(raw);
-    calls.push({ endpoint: 'dsm-setup', input });
+    calls.push({ endpoint: 'dsm-setup', input, dsmToken: request.headers['x-syno-token'] });
     claimed = true; signedIn = true;
     response.writeHead(201, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({ csrf: 'fixture-csrf' })); return;
@@ -27,7 +27,7 @@ const server = http.createServer(async (request, response) => {
   const endpoint = request.url.slice('/manager-api/'.length);
   let raw = ''; for await (const chunk of request) raw += chunk;
   const input = raw ? JSON.parse(raw) : undefined;
-  calls.push({ endpoint, input });
+  calls.push({ endpoint, input, dsmToken: request.headers['x-syno-token'] });
   const reply = (body, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(body)); };
   if (endpoint === 'status') { reply(unavailable ? { code: 'fixture_offline' } : { claimed }, unavailable ? 503 : 200); return; }
   if (endpoint === 'login') { signedIn = true; reply({ csrf: 'fixture-csrf' }); return; }
@@ -56,6 +56,7 @@ let base;
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+    await page.addInitScript(() => { window._S = key => key === 'SynoToken' ? 'fixture-dsm-csrf' : ''; });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base + '/frameleaf-manager/');
@@ -133,6 +134,8 @@ let base;
     await page.getByRole('button', { name: 'Create administrator', exact: true }).click();
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
     assert.deepEqual(calls.find(c => c.endpoint === 'dsm-setup').input, { name: 'Fixture owner', password: 'fixture administrator password' });
+    assert.equal(calls.find(c => c.endpoint === 'dsm-setup').dsmToken, 'fixture-dsm-csrf');
+    assert(calls.filter(c => c.endpoint !== 'dsm-setup').every(c => c.dsmToken === undefined), 'DSM tokens must never reach Manager');
     assert(!calls.some(c => c.endpoint === 'claim'), 'The browser must never submit bootstrap proof to Manager');
     unavailable = true;
     await page.reload();

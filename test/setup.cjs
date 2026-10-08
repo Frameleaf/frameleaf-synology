@@ -15,7 +15,7 @@ let server;
     path.join(directory, 'key.pem'), '-out', path.join(directory, 'project/ca.crt'), '-subj', '/CN=nas.example',
     '-addext', 'subjectAltName=DNS:nas.example'], { stdio: 'ignore' });
   fs.writeFileSync(path.join(directory, 'project/setup-proof'), proof, { mode: 0o600 });
-  fs.writeFileSync(path.join(directory, 'authenticate.cgi'), '#!/bin/sh\ncase "$HTTP_COOKIE" in fixture-session=admin) printf owner;; fixture-session=member) printf member;; esac\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(directory, 'authenticate.cgi'), '#!/bin/sh\n[ "$HTTP_X_SYNO_TOKEN" = fixture-dsm-csrf ] || exit 0\ncase "$HTTP_COOKIE" in fixture-session=admin) printf owner;; fixture-session=member) printf member;; esac\n', { mode: 0o755 });
   fs.writeFileSync(path.join(directory, 'bin/id'), '#!/bin/sh\ncase "$3" in owner) printf "users administrators\\n";; member) printf "users\\n";; *) exit 1;; esac\n', { mode: 0o755 });
   const source = fs.readFileSync(path.join(__dirname, '../packaging/synology/setup.cgi'), 'utf8');
   fs.writeFileSync(path.join(directory, 'ui/setup.cgi'), source.replace('/usr/syno/synoman/webman/modules/authenticate.cgi', path.join(directory, 'authenticate.cgi')), { mode: 0o755 });
@@ -35,13 +35,13 @@ let server;
       PATH: path.join(directory, 'bin') + path.delimiter + process.env.PATH, NO_PROXY: '*',
       REQUEST_METHOD: 'POST', REQUEST_SCHEME: 'https', CONTENT_TYPE: 'application/json',
       CONTENT_LENGTH: String(Buffer.byteLength(body)), HTTP_ORIGIN: 'https://nas.example:5001',
-      HTTP_COOKIE: 'fixture-session=admin', ...overrides } });
+      HTTP_COOKIE: 'fixture-session=admin', HTTP_X_SYNO_TOKEN: 'fixture-dsm-csrf', ...overrides } });
     let output = '', error = '';
     child.stdout.on('data', chunk => output += chunk); child.stderr.on('data', chunk => error += chunk);
     child.on('error', reject); child.on('exit', () => { assert(!error.includes(password) && !error.includes(proof)); resolve(output); });
     child.stdin.on('error', () => {}); child.stdin.end(body);
   });
-  for (const change of [{ HTTP_COOKIE: '' }, { HTTP_COOKIE: 'fixture-session=expired' }, { HTTP_COOKIE: 'fixture-session=member' },
+  for (const change of [{ HTTP_X_SYNO_TOKEN: '' }, { HTTP_X_SYNO_TOKEN: 'expired-token' }, { HTTP_COOKIE: '' }, { HTTP_COOKIE: 'fixture-session=expired' }, { HTTP_COOKIE: 'fixture-session=member' },
     { HTTP_ORIGIN: 'https://attacker.example' }, { HTTP_ORIGIN: '' }, { REQUEST_SCHEME: 'http' },
     { REQUEST_METHOD: 'GET' }, { CONTENT_TYPE: 'text/plain' }, { CONTENT_LENGTH: '999999' }]) {
     assert.match(await invoke(change), /^Status: (400|403|405|413|415) /);
@@ -61,6 +61,7 @@ let server;
   assert.equal(calls[0].headers.host, 'nas.example:5001');
   assert.equal(calls[0].headers.origin, 'https://nas.example:5001');
   assert.equal(calls[0].headers.cookie, undefined, 'DSM cookies must stay in the DSM authentication helper');
+  assert.equal(calls[0].headers['x-syno-token'], undefined, 'DSM CSRF tokens must stay in the DSM authentication helper');
   server.close();
   assert.match(await invoke(), /^Status: 503 /, 'A stopped Manager must fail without disclosing request data');
   console.log('PASS: DSM administrator setup, expired/missing/member sessions refused, origin/method/body guards, verified upstream TLS, private proof and session-cookie forwarding.');

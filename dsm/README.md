@@ -48,6 +48,8 @@ enabled. Both install/uninstall and start/stop request an nginx reload.
 
 First-time administrator setup uses `ui/setup.cgi` and DSM's native
 `authenticate.cgi` session check, followed by an `administrators` group check.
+The setup request includes DSM's native `X-SYNO-TOKEN` CSRF header; it is sent
+only to the DSM helper and never forwarded to Manager.
 It requires HTTPS, the exact DSM Origin, POST and a bounded JSON body. The helper
 runs as the package user and uses DSM's built-in curl/jq. The container writes
 the existing local bootstrap proof into a separately mounted, package-owned

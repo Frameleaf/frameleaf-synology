@@ -20,7 +20,8 @@ function dialog(title, body) {
 async function api(path, body, download = false) {
   const response = await fetch(path === 'claim' ? '/webman/3rdparty/FrameleafManager/setup.cgi' : `manager-api/${path}`, {
     method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrf },
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrf,
+      ...(path === 'claim' ? { 'X-SYNO-TOKEN': window.parent._S?.('SynoToken') || '' } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
