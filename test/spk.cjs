@@ -66,7 +66,21 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout /volume1/legacy-ca.k
 openssl req -new -newkey rsa:2048 -nodes -keyout /volume1/@appdata/FrameleafManager/tls.key -out /volume1/legacy.csr -subj /CN=nas.example -addext subjectAltName=DNS:nas.example 2>/dev/null
 openssl x509 -req -in /volume1/legacy.csr -CA /volume1/legacy-ca.crt -CAkey /volume1/legacy-ca.key -set_serial 1 -days 365 -copy_extensions copy -out /volume1/@appdata/FrameleafManager/tls.crt 2>/dev/null
 legacy_before=$(sha256sum /volume1/@appdata/FrameleafManager/tls.crt /volume1/@appdata/FrameleafManager/tls.key)
+# Host OpenSSL defaults must not add their own certificate policy to the package CA.
+cat > /volume1/host-openssl.cnf <<'EOF'
+[ req ]
+distinguished_name = dn
+x509_extensions = host_ca
+[ dn ]
+[ host_ca ]
+basicConstraints = CA:TRUE
+nameConstraints = critical,excluded;DNS:example
+EOF
+export OPENSSL_CONF=/volume1/host-openssl.cnf
 sh /volume1/unpack/scripts/preinst
+openssl req -new -newkey rsa:2048 -nodes -keyout /volume1/fixture-server.key -out /volume1/fixture-server.csr -subj /CN=nas.example -addext subjectAltName=DNS:nas.example 2>/dev/null
+openssl x509 -req -in /volume1/fixture-server.csr -CA /volume1/unpack/payload/project/ca.crt -CAkey /volume1/unpack/payload/project/ca.key -set_serial 2 -days 1 -copy_extensions copy -out /volume1/fixture-server.crt 2>/dev/null
+openssl verify -CAfile /volume1/unpack/payload/project/ca.crt -verify_hostname nas.example -purpose sslserver /volume1/fixture-server.crt >/dev/null
 grep -qx 'UI_HOST=/var/packages/FrameleafManager/target/manager-ui' /volume1/unpack/payload/project/.env
 test ! -e /volume1/@appdata/FrameleafManager/manager.env
 test ! -e /volume1/@appdata/FrameleafManager/ca.key

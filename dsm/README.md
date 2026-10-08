@@ -37,7 +37,9 @@ verification and forwards only Manager's session cookie. Installer staging
 creates a local package CA; installation persists it in package appdata and
 mounts it read only. Its `ca.crt` and `ca.key` files are separate from legacy
 server certificates. This private trust anchor lasts 100 years and is renewed
-under the same key during upgrades when fewer than ten years remain. Manager's
+under the same key during upgrades when fewer than ten years remain.
+CA generation uses an isolated OpenSSL request configuration so DSM defaults
+cannot add duplicate extensions or unrelated certificate policy. Manager's
 separate server certificate lasts one year. The container checks it daily and
 gracefully restarts Manager with a renewed certificate 30 days before expiry,
 preserving the server key and durable state. Certificate preparation holds

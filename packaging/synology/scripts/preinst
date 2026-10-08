@@ -74,25 +74,28 @@ chmod 644 "$stage/ui/connect.json" # Public connection metadata; no credentials 
 tls_var="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGDEST_VOL:?Missing DSM package volume}/@appdata/FrameleafManager}"
 san="DNS:$wizard_hostname"
 case "$wizard_hostname" in *[!0-9.]* ) ;; *) san="$san,IP:$wizard_hostname" ;; esac
+# OpenSSL 1.1.1 appends -addext to host defaults, which can duplicate CA extensions.
+printf '[req]\ndistinguished_name=dn\n[dn]\n' > "$stage/project/ca.cnf"
 if [ -e "$tls_var/ca.crt" ] || [ -L "$tls_var/ca.crt" ] || [ -e "$tls_var/ca.key" ] || [ -L "$tls_var/ca.key" ]; then
   [ -f "$tls_var/ca.crt" ] && [ ! -L "$tls_var/ca.crt" ] &&
     [ -f "$tls_var/ca.key" ] && [ ! -L "$tls_var/ca.key" ] || exit 1
   cp "$tls_var/ca.crt" "$stage/project/ca.crt"
   cp "$tls_var/ca.key" "$stage/project/ca.key"
 else
-  openssl req -x509 -newkey rsa:3072 -nodes -days 36500 -keyout "$stage/project/ca.key" \
+  openssl req -x509 -newkey rsa:3072 -nodes -sha256 -config "$stage/project/ca.cnf" -days 36500 -keyout "$stage/project/ca.key" \
     -out "$stage/project/ca.crt" -subj "/CN=$wizard_hostname" -addext "subjectAltName=$san" \
-    -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
+    -addext 'subjectKeyIdentifier=hash' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
 fi
 # Validate retained identity before renewing an expiring or expired local certificate.
 openssl verify -no_check_time -CAfile "$stage/project/ca.crt" -verify_hostname "$wizard_hostname" "$stage/project/ca.crt" >/dev/null
 [ "$(openssl x509 -in "$stage/project/ca.crt" -pubkey -noout)" = "$(openssl pkey -in "$stage/project/ca.key" -pubout)" ] || exit 1
 if ! openssl x509 -in "$stage/project/ca.crt" -checkend 315360000 -noout >/dev/null; then
-  openssl req -new -x509 -key "$stage/project/ca.key" -days 36500 -out "$stage/project/ca.crt" \
+  openssl req -new -x509 -key "$stage/project/ca.key" -sha256 -config "$stage/project/ca.cnf" -days 36500 -out "$stage/project/ca.crt" \
     -subj "/CN=$wizard_hostname" -addext "subjectAltName=$san" \
-    -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
+    -addext 'subjectKeyIdentifier=hash' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
 fi
 openssl verify -CAfile "$stage/project/ca.crt" -verify_hostname "$wizard_hostname" "$stage/project/ca.crt" >/dev/null
+rm "$stage/project/ca.cnf"
 chmod 644 "$stage/project/ca.crt"
 chmod 600 "$stage/project/ca.key"
 cat > "$stage/project/manager.conf" <<EOF
