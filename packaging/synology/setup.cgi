@@ -19,7 +19,9 @@ username=$(/usr/syno/synoman/webman/modules/authenticate.cgi 2>/dev/null) || fai
 groups=$(id -nG -- "$username" 2>/dev/null) || fail '403 Forbidden' dsm_administrator_required
 case " $groups " in *' administrators '*) ;; *) fail '403 Forbidden' dsm_administrator_required ;; esac
 [ -f "$package/project/setup-proof" ] && [ ! -L "$package/project/setup-proof" ] || fail '503 Service Unavailable' manager_unavailable
-body=$(head -c "$CONTENT_LENGTH" | jq -ce --rawfile proof "$package/project/setup-proof" '
+[ "$(wc -c < "$package/project/setup-proof")" -eq 64 ] || fail '503 Service Unavailable' manager_unavailable
+body=$({ cat "$package/project/setup-proof"; printf '\n'; head -c "$CONTENT_LENGTH"; } | jq -Rsec '
+  split("\n") | .[0] as $proof | .[1:] | join("\n") | fromjson |
   if type == "object" and (keys | sort) == ["name", "password"] and ($proof | test("^[0-9a-f]{64}$"))
   then . + {proof: $proof} else error("invalid_body") end' 2>/dev/null) || fail '400 Bad Request' invalid_body
 host=$(sed -n 's/^HOSTNAME=//p' "$package/project/.env")

@@ -23,4 +23,11 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
+      - name: Use DSM-compatible jq 1.5 for setup checks
+        run: |
+          mkdir -p "$RUNNER_TEMP/frameleaf-dsm-tools"
+          curl -fsSL https://github.com/jqlang/jq/releases/download/jq-1.5/jq-linux64 -o "$RUNNER_TEMP/frameleaf-dsm-tools/jq"
+          printf '%s  %s\n' c6b3a7d7d3e7b70c6f51b706a3b90bd01833846c54d32ca32f0027f00226ff6d "$RUNNER_TEMP/frameleaf-dsm-tools/jq" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/frameleaf-dsm-tools/jq"
+          printf '%s\n' "$RUNNER_TEMP/frameleaf-dsm-tools" >> "$GITHUB_PATH"
       - run: npm test

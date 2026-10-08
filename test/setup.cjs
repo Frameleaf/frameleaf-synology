@@ -6,7 +6,7 @@ const path = require('node:path');
 const https = require('node:https');
 const { execFileSync, spawn } = require('node:child_process');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'synology-setup-'));
-const proof = 'a'.repeat(64), password = 'disposable fixture password';
+const proof = 'a'.repeat(64), password = 'disposable fixture\npassword ☃';
 const calls = [];
 let server;
 (async () => {
@@ -29,7 +29,7 @@ let server;
   fs.writeFileSync(path.join(directory, 'project/.env'), `MANAGER_ORIGIN=https://nas.example:5001\nHOSTNAME=nas.example\nMANAGER_PORT=${server.address().port}\n`);
   fs.mkdirSync(path.join(directory, 'webman/3rdparty'), { recursive: true });
   fs.symlinkSync(path.join(directory, 'ui'), path.join(directory, 'webman/3rdparty/FrameleafManager'));
-  const input = JSON.stringify({ name: 'Fixture owner', password });
+  const input = JSON.stringify({ name: 'Fixture owner', password }, null, 2);
   const invoke = (overrides = {}, body = input) => new Promise((resolve, reject) => {
     const child = spawn('sh', [path.join(directory, 'webman/3rdparty/FrameleafManager/setup.cgi')], { env: { ...process.env,
       PATH: path.join(directory, 'bin') + path.delimiter + process.env.PATH, NO_PROXY: '*',
@@ -50,6 +50,11 @@ let server;
   for (const body of ['invalid json', JSON.stringify({ name: 'Fixture owner', password, proof: 'forged' })]) {
     assert.match(await invoke({}, body), /^Status: 400 /); assert.equal(calls.length, 0);
   }
+  for (const invalid of [proof + '\n', 'x'.repeat(64), 'short']) {
+    fs.writeFileSync(path.join(directory, 'project/setup-proof'), invalid);
+    assert.match(await invoke(), /^Status: (400|503) /); assert.equal(calls.length, 0);
+  }
+  fs.writeFileSync(path.join(directory, 'project/setup-proof'), proof);
   const result = await invoke();
   assert.match(result, /^Status: 201 /);
   assert(result.includes('Set-Cookie: __Host-frameleaf-manager=fixture-session; Secure; HttpOnly; Path=/'));

@@ -50,6 +50,9 @@ First-time administrator setup uses `ui/setup.cgi` and DSM's native
 `authenticate.cgi` session check, followed by an `administrators` group check.
 The setup request includes DSM's native `X-SYNO-TOKEN` CSRF header; it is sent
 only to the DSM helper and never forwarded to Manager.
+The parser supports DSM's built-in jq 1.5 and keeps request credentials and the
+bootstrap proof on stdin, outside process arguments.
+CI pins jq 1.5 for these checks; local checks can use the same version on PATH.
 It requires HTTPS, the exact DSM Origin, POST and a bounded JSON body. The helper
 runs as the package user and uses DSM's built-in curl/jq. The container writes
 the existing local bootstrap proof into a separately mounted, package-owned
