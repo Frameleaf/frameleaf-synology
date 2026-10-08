@@ -4,7 +4,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { chromium } = require('playwright');
 const calls = [];
-let signedIn = false, running = true, unlocked = false;
+let signedIn = false, running = true, unlocked = false, claimed = true, unavailable = false;
 let installation = { name: 'Home library', release: 'frameleaf-v3.1.0-1', databasePath: '/volume1/docker/databases/new', mounts: [{ source: '/volume1/photos', target: '/data', readOnly: false }] };
 const server = http.createServer(async (request, response) => {
   if (!request.url.startsWith('/frameleaf-manager/')) { response.writeHead(404); response.end(); return; }
@@ -21,7 +21,7 @@ const server = http.createServer(async (request, response) => {
   const input = raw ? JSON.parse(raw) : undefined;
   calls.push({ endpoint, input });
   const reply = (body, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(body)); };
-  if (endpoint === 'status') { reply({ claimed: true }); return; }
+  if (endpoint === 'status') { reply(unavailable ? { code: 'fixture_offline' } : { claimed }, unavailable ? 503 : 200); return; }
   if (endpoint === 'login') { signedIn = true; reply({ csrf: 'fixture-csrf' }); return; }
   if (!signedIn) { reply({ code: 'sign_in_required' }, 401); return; }
   if (request.method === 'POST' && request.headers['x-csrf-token'] !== 'fixture-csrf') { reply({ code: 'invalid_csrf' }, 403); return; }
@@ -51,6 +51,8 @@ let base;
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base + '/frameleaf-manager/');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    assert.equal(await page.locator('#connection').textContent(), 'Sign in required');
     await page.getByLabel('Password', { exact: true }).fill('fixture administrator password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
@@ -102,8 +104,24 @@ let base;
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.setViewportSize({ width: 760, height: 740 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    signedIn = false;
+    await page.getByRole('navigation').getByRole('button', { name: 'Storage', exact: true }).click();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    assert.equal(await page.locator('#connection').textContent(), 'Sign in required');
+    await page.getByLabel('Password', { exact: true }).fill('fixture administrator password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    assert.equal(await page.locator('#connection').textContent(), 'Sign in required');
+    claimed = false;
+    await page.reload();
+    await page.getByRole('button', { name: 'Create administrator', exact: true }).waitFor();
+    assert.equal(await page.locator('#connection').textContent(), 'Administrator setup required');
+    unavailable = true;
+    await page.reload();
+    await page.getByText('Manager unavailable: fixture offline', { exact: true }).waitFor();
+    assert.equal(await page.locator('#connection').textContent(), 'Manager unavailable');
     assert.deepEqual(errors, []);
     console.log('PASS: native UI authentication, all views, escaped API values, actual service commands, log, backup unlock, restore review gate, operation identity, responsive layout and sign out.');
   } finally { await browser.close(); }

@@ -41,8 +41,9 @@ async function boot() {
     const status = await api('status');
     try { await refresh(); return; } catch (error) { if (!/sign in required/.test(error.message)) throw error; }
     $('#nav').innerHTML = '';
+    $('#connection').textContent = status.claimed ? 'Sign in required' : 'Administrator setup required';
     $('#content').innerHTML = `<section class="auth"><img width="150" src="assets/frameleaf-logo-light.svg" alt="Frameleaf"><h1>${status.claimed ? 'Sign in to Manager' : 'Set up Manager administrator'}</h1><p>Manager uses its own administrator account.</p><form id="auth-form" data-form="${status.claimed ? 'login' : 'claim'}">${status.claimed ? '' : field('Administrator name', 'name', '', 'text', 'required autocomplete="username"')}${field('Password', 'password', '', 'password', `required ${status.claimed ? '' : 'minlength="14"'} autocomplete="${status.claimed ? 'current-password' : 'new-password'}"`)}${status.claimed ? '' : field('Private claim key', 'proof', '', 'password', 'required minlength="64" maxlength="64" autocomplete="off"')}${status.claimed ? '' : '<p class="small muted">Read the claim-key file in the Manager state folder selected during package installation.</p>'}<div class="actions space-top"><button class="btn primary" type="submit">${status.claimed ? 'Sign in' : 'Create administrator'}</button></div></form></section>`;
-  } catch (error) { $('#content').textContent = `Manager unavailable: ${error.message}`; }
+  } catch (error) { $('#connection').textContent = 'Manager unavailable'; $('#content').textContent = `Manager unavailable: ${error.message}`; }
 }
 function operations() {
   return table(['Operation', 'Started', 'State', 'Current step', 'Actions'], (state.dashboard.operations || []).map(op => [esc(op.kind), esc(date(op.createdAt)), esc(op.state), esc(op.error || op.step || 'Complete'), ['failed', 'interrupted'].includes(op.state) ? `${button('Retry', `resume:${op.id}`)} ${button('Review cancellation', `cancel:${op.id}`)}` : '']));
