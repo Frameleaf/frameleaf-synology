@@ -34,9 +34,10 @@ async function buildSpk(manifestFile, sdkUi, output, version, verification = {})
       fs.mkdirSync(path.dirname(target), { recursive: true }); fs.copyFileSync(file, target);
     }
     const source = path.join(__dirname, 'synology');
+    fs.copyFileSync(path.join(source, 'setup.cgi'), path.join(payload, 'ui/setup.cgi'));
     for (const folder of ['scripts', 'conf', 'WIZARD_UIFILES']) fs.cpSync(path.join(source, folder), path.join(stage, folder), { recursive: true });
-    for (const name of ['PACKAGE_ICON.PNG', 'PACKAGE_ICON_256.PNG']) fs.copyFileSync(path.join(__dirname, 'legacy/synology', name), path.join(stage, name));
-    fs.copyFileSync(path.join(stage, 'PACKAGE_ICON.PNG'), path.join(payload, 'ui/images/icon.png'));
+    for (const name of ['PACKAGE_ICON.PNG', 'PACKAGE_ICON_256.PNG']) fs.copyFileSync(path.join(source, name), path.join(stage, name));
+    fs.copyFileSync(path.join(stage, 'PACKAGE_ICON_256.PNG'), path.join(payload, 'ui/images/icon.png'));
     for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) fs.copyFileSync(path.join(__dirname, '..', name), path.join(stage, name));
     fs.writeFileSync(path.join(stage, 'INFO'), fs.readFileSync(path.join(source, 'INFO.in'), 'utf8').replace('@VERSION@', version));
     const compose = fs.readFileSync(path.join(source, 'compose.yaml.in'), 'utf8').replace('@MANAGER_REF@', manifest.image);

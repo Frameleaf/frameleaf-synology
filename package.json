@@ -4,7 +4,7 @@
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
-    "test": "node prototype/check.cjs && node test/dsm.cjs && node test/ui.cjs",
+    "test": "node prototype/check.cjs && node test/dsm.cjs && node test/ui.cjs && node test/setup.cjs",
     "test:manager": "node test/live-manager.cjs",
     "test:packaging": "node test/spk.cjs && node --test packaging/legacy/build.test.cjs"
   },

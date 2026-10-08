@@ -46,6 +46,22 @@ preserving the server key and durable state. Certificate preparation holds
 Manager's existing exclusive lock. DSM's global content security policy remains
 enabled. Both install/uninstall and start/stop request an nginx reload.
 
+First-time administrator setup uses `ui/setup.cgi` and DSM's native
+`authenticate.cgi` session check, followed by an `administrators` group check.
+It requires HTTPS, the exact DSM Origin, POST and a bounded JSON body. The helper
+runs as the package user and uses DSM's built-in curl/jq. The container writes
+the existing local bootstrap proof into a separately mounted, package-owned
+mode-0600 file; no additional container capabilities are required. The helper
+adds that proof internally and verifies Manager's upstream TLS before forwarding
+the new session cookie. DSM cookies and bootstrap proof never reach browser
+JavaScript. Users enter only their separate Manager name and password.
+
+Package Center and desktop icons use the white tile and existing colored
+Frameleaf mark in `ui/assets/frameleaf-app-icon.svg`, also used by the prototype.
+The checked-in 64/256px PNGs are raster exports of that vector artwork.
+
+Authentication: [Synology's web authentication guide](https://help.synology.com/developer-guide/integrate_dsm/web_authentication.html).
+
 Reference: [Synology's native UI packaging guide](https://help.synology.com/developer-guide/synology_package/package_tgz/launch_app.html).
 Route lifecycle: [Synology's web-config worker](https://help.synology.com/developer-guide/resource_acquisition/web_config.html).
 Source and browser checks do not establish a successful install or accepted

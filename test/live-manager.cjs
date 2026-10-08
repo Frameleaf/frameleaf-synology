@@ -21,6 +21,7 @@ const request = (endpoint, body, requestOrigin = origin) => new Promise((resolve
 let server, browser;
 (async () => {
   for (const folder of ['state', 'media', 'backups', 'databases']) fs.mkdirSync(path.join(directory, folder));
+  fs.writeFileSync(path.join(directory, 'setup-proof'), '', { mode: 0o600 });
   fs.cpSync(path.resolve(__dirname, '../ui'), path.join(directory, 'ui'), { recursive: true });
   fs.writeFileSync(path.join(directory, 'synthetic-private.txt'), 'Disposable synthetic content outside the UI mount.');
   fs.symlinkSync(path.join(directory, 'synthetic-private.txt'), path.join(directory, 'ui/exposed.txt'));
@@ -43,6 +44,7 @@ let server, browser;
     '--mount', `type=bind,source=${directory}/ui,target=/run/frameleaf-ui,readonly`,
     '--mount', `type=bind,source=${directory}/ca.crt,target=/run/frameleaf-tls/ca.crt,readonly`,
     '--mount', `type=bind,source=${directory}/ca.key,target=/run/frameleaf-tls/ca.key,readonly`,
+    '--mount', `type=bind,source=${directory}/setup-proof,target=/run/frameleaf-setup-proof`,
     '--mount', `type=bind,source=${path.resolve(__dirname, '../packaging/synology/runtime.cjs')},target=/run/frameleaf-runtime.cjs,readonly`,
     '-e', `MANAGER_DATA=${directory}/state`, '-e', `MANAGER_BACKUP_ROOT=${directory}/backups`,
     '-e', `MANAGER_DATABASE_ROOTS=${directory}/databases`, '-e', `MANAGER_STORAGE_ROOTS=${directory}/media`,
@@ -76,6 +78,8 @@ let server, browser;
   assert(!exposed.body.includes('Disposable synthetic content'));
   const password = 'disposable fixture administrator password';
   const proof = docker('exec', name, 'cat', `${directory}/state/claim-key`).trim();
+  assert.equal(fs.readFileSync(path.join(directory, 'setup-proof'), 'utf8'), proof, 'The DSM helper receives the local proof without changing the private Manager file');
+  assert.equal(fs.statSync(path.join(directory, 'setup-proof')).mode & 0o777, 0o600);
   assert.equal((await request('claim', { name: 'Fixture owner', password, proof })).status, 201);
   assert.equal((await request('login', { password }, dsmOrigin)).status, 403);
   browser = await chromium.launch({ headless: true });

@@ -64,5 +64,13 @@ npm ci --prefix "$FRAMELEAF_APP_SOURCE/manager" --ignore-scripts
 NODE_PATH="$FRAMELEAF_APP_SOURCE/manager/node_modules" npm run test:packaging
 ```
 
+The SPK scripts also check for DSM's built-in jq. When using the published
+Manager image as the local test runtime, add that host-tool fixture separately:
+
+```sh
+docker build -f test/Dockerfile.dsm -t frameleaf-synology-dsm-fixture:local .
+MANAGER_TEST_IMAGE=frameleaf-synology-dsm-fixture:local npm run test:packaging
+```
+
 These container checks use only newly created disposable folders. The SPK check
 labels its synthetic release/SDK fixtures; they are not production receipts.

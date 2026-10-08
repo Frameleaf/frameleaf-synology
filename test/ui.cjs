@@ -7,6 +7,14 @@ const calls = [];
 let signedIn = false, running = true, unlocked = false, claimed = true, unavailable = false;
 let installation = { name: 'Home library', release: 'frameleaf-v3.1.0-1', databasePath: '/volume1/docker/databases/new', mounts: [{ source: '/volume1/photos', target: '/data', readOnly: false }] };
 const server = http.createServer(async (request, response) => {
+  if (request.url === '/webman/3rdparty/FrameleafManager/setup.cgi') {
+    let raw = ''; for await (const chunk of request) raw += chunk;
+    const input = JSON.parse(raw);
+    calls.push({ endpoint: 'dsm-setup', input });
+    claimed = true; signedIn = true;
+    response.writeHead(201, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ csrf: 'fixture-csrf' })); return;
+  }
   if (!request.url.startsWith('/frameleaf-manager/')) { response.writeHead(404); response.end(); return; }
   request.url = request.url.slice('/frameleaf-manager'.length);
   if (!request.url.startsWith('/manager-api/')) {
@@ -118,6 +126,14 @@ let base;
     await page.reload();
     await page.getByRole('button', { name: 'Create administrator', exact: true }).waitFor();
     assert.equal(await page.locator('#connection').textContent(), 'Administrator setup required');
+    assert.equal(await page.locator('#auth-form input').count(), 2, 'DSM setup asks only for Manager name and password');
+    assert.equal(await page.locator('[name=proof]').count(), 0);
+    await page.getByLabel('Administrator name', { exact: true }).fill('Fixture owner');
+    await page.getByLabel('Password', { exact: true }).fill('fixture administrator password');
+    await page.getByRole('button', { name: 'Create administrator', exact: true }).click();
+    await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+    assert.deepEqual(calls.find(c => c.endpoint === 'dsm-setup').input, { name: 'Fixture owner', password: 'fixture administrator password' });
+    assert(!calls.some(c => c.endpoint === 'claim'), 'The browser must never submit bootstrap proof to Manager');
     unavailable = true;
     await page.reload();
     await page.getByText('Manager unavailable: fixture offline', { exact: true }).waitFor();

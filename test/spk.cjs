@@ -43,6 +43,11 @@ const image = process.env.MANAGER_TEST_IMAGE || 'frameleaf-manager:test';
   execFileSync('tar', ['-xf', spk, '-C', unpack]);
   const payload = path.join(unpack, 'payload'); fs.mkdirSync(payload);
   execFileSync('tar', ['-xzf', path.join(unpack, 'package.tgz'), '-C', payload]);
+  for (const name of ['PACKAGE_ICON.PNG', 'PACKAGE_ICON_256.PNG']) {
+    assert(fs.readFileSync(path.join(unpack, name)).equals(fs.readFileSync(path.join(__dirname, '../packaging/synology', name))));
+  }
+  assert(fs.readFileSync(path.join(payload, 'ui/images/icon.png')).equals(fs.readFileSync(path.join(unpack, 'PACKAGE_ICON_256.PNG'))));
+  assert(fs.statSync(path.join(payload, 'ui/setup.cgi')).mode & 0o111);
   const resources = JSON.parse(fs.readFileSync(path.join(unpack, 'conf/resource'), 'utf8'));
   assert(!resources['csp-rule'], 'Third-party packages cannot acquire the vendor-only CSP worker');
   assert.deepEqual(resources['web-config'], { 'nginx-static-config': { enable: [{ type: 'dsm', relpath: 'project/manager.conf' }] } });
@@ -133,6 +138,7 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert(proxy.includes('proxy_ssl_trusted_certificate /var/packages/FrameleafManager/target/project/ca.crt;'));
   assert(proxy.includes('proxy_set_header Cookie $frameleaf_manager_cookie;') && proxy.includes('__Host-frameleaf-manager=[0-9a-f]{64}'));
   assert.equal(fs.statSync(path.join(payload, 'project/ca.key')).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.join(payload, 'project/setup-proof')).mode & 0o777, 0o600);
   const model = JSON.parse(execFileSync('docker', ['compose', '-f', path.join(payload, 'project/compose.yaml'), 'config', '--format', 'json'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   assert.equal(model.services.manager.user, '0:0', 'DSM must preserve the Manager controller identity instead of substituting the package user');
@@ -141,6 +147,7 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.deepEqual(model.services.manager.entrypoint.slice(0, 2), ['/bin/sh', '-c']);
   assert(model.services.manager.entrypoint[2].includes('flock --nonblock --no-fork') && model.services.manager.entrypoint[2].includes('node /run/frameleaf-runtime.cjs'));
   for (const name of ['ca.crt', 'ca.key']) assert(model.services.manager.volumes.some(v => v.target === '/run/frameleaf-tls/' + name && v.read_only && v.bind.create_host_path === false));
+  assert(model.services.manager.volumes.some(v => v.target === '/run/frameleaf-setup-proof' && !v.read_only && v.bind.create_host_path === false));
   assert.deepEqual(model.services.manager.cap_add, ['DAC_OVERRIDE', 'FOWNER'], 'DSM state folders need access and private-mode changes without changing their host owner');
   assert.deepEqual(model.services.manager.cap_drop, ['ALL']);
   assert.deepEqual(model.services.manager.security_opt, ['no-new-privileges:true']);

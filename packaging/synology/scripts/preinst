@@ -4,6 +4,7 @@ umask 077
 : "${SYNOPKG_PKGINST_TEMP_DIR:?Missing DSM installer staging directory}"
 stage=$SYNOPKG_PKGINST_TEMP_DIR
 [ -f "$stage/project/compose.yaml" ] && [ -f "$stage/ui/config" ] || exit 1
+command -v curl >/dev/null && command -v jq >/dev/null || { echo 'DSM curl and jq are required for administrator setup.' >&2; exit 1; }
 if [ "${SYNOPKG_PKG_STATUS:-INSTALL}" = UPGRADE ]; then
   # DSM recreates package links after preinst; permanent @appdata survives upgrades.
   retained="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGDEST_VOL:?Missing DSM package volume}/@appdata/FrameleafManager}/manager.env"
@@ -98,6 +99,8 @@ openssl verify -CAfile "$stage/project/ca.crt" -verify_hostname "$wizard_hostnam
 rm "$stage/project/ca.cnf"
 chmod 644 "$stage/project/ca.crt"
 chmod 600 "$stage/project/ca.key"
+: > "$stage/project/setup-proof"
+chmod 600 "$stage/project/setup-proof"
 cat > "$stage/project/manager.conf" <<EOF
 location ^~ /frameleaf-manager/ {
     if (\$scheme != https) { return 403; }
