@@ -31,6 +31,16 @@ const server = http.createServer((request, response) => {
     for (const name of ['Services', 'Storage', 'Database backups', 'Updates', 'Activity', 'Settings']) {
       await page.getByRole('button', { name, exact: true }).click();
       assert.equal(await page.locator('main h1').textContent(), name);
+      assert.doesNotMatch(await page.locator('body').innerText(), /prototype|demonstration|sample|simulat|preview/i);
+      if (['Services', 'Storage'].includes(name)) await page.screenshot({ path: path.join(artifacts, name.toLowerCase() + '.png') });
+    }
+    for (const action of ['help', 'open-library', 'key', 'export', 'administrator', 'update-review']) {
+      if (action === 'open-library') await page.getByRole('button', { name: 'Overview', exact: true }).click();
+      if (['key', 'export', 'administrator'].includes(action)) await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      if (action === 'update-review') await page.getByRole('button', { name: 'Updates', exact: true }).click();
+      await page.locator(`[data-action="${action}"]`).first().click();
+      assert.doesNotMatch(await page.locator('#dialog').innerText(), /prototype|demonstration|sample|simulat|preview/i);
+      await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     }
     await page.getByRole('button', { name: 'Services', exact: true }).click();
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
@@ -38,7 +48,7 @@ const server = http.createServer((request, response) => {
     assert.equal(await page.getByText('Stopped', { exact: true }).count(), 2);
     await page.getByRole('button', { name: 'Start', exact: true }).click();
     await page.getByRole('button', { name: 'View log', exact: true }).click();
-    assert.match(await page.locator('.log').textContent(), /Sample|health check passed/);
+    assert.match(await page.locator('.log').textContent(), /health check passed/);
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Minimize', exact: true }).click();
     assert.equal(await page.locator('#window').isVisible(), false);
@@ -50,6 +60,7 @@ const server = http.createServer((request, response) => {
     await page.locator('#scenario').selectOption('first');
     assert.equal(await page.evaluate(() => document.querySelector('.desktop').scrollLeft), 0);
     assert((await page.locator('#window').boundingBox()).x >= 0, 'Maximize/restore must not shift the desktop');
+    assert.doesNotMatch(await page.locator('body').innerText(), /prototype|demonstration|sample|simulat|preview/i);
     await page.screenshot({ path: path.join(artifacts, 'setup.png') });
     await page.getByRole('button', { name: /Create a new library/ }).click();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
@@ -61,12 +72,14 @@ const server = http.createServer((request, response) => {
     await page.getByRole('button', { name: '/volume1/docker/frameleaf/databases', exact: true }).click();
     await page.locator('#enable-ml').selectOption('on');
     await page.getByRole('button', { name: 'Next', exact: true }).click();
-    assert.equal(await page.getByRole('button', { name: 'Start preview', exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Start installation', exact: true }).isDisabled(), true);
     await page.locator('#review-confirm').check();
+    assert.doesNotMatch(await page.locator('body').innerText(), /prototype|demonstration|sample|simulat|preview/i);
     await page.screenshot({ path: path.join(artifacts, 'review.png') });
-    await page.getByRole('button', { name: 'Start preview', exact: true }).click();
-    await page.getByRole('button', { name: 'Simulate interruption', exact: true }).click();
-    await page.getByRole('button', { name: 'Resume preview', exact: true }).click();
+    await page.getByRole('button', { name: 'Start installation', exact: true }).click();
+    await page.getByRole('button', { name: 'Pause installation', exact: true }).click();
+    assert.doesNotMatch(await page.locator('body').innerText(), /prototype|demonstration|sample|simulat|preview/i);
+    await page.getByRole('button', { name: 'Resume installation', exact: true }).click();
     await page.getByRole('button', { name: 'View overview', exact: true }).waitFor({ timeout: 12000 });
     await page.getByRole('button', { name: 'View overview', exact: true }).click();
     assert.equal(await page.getByText('Running', { exact: true }).count(), 3);
@@ -75,7 +88,7 @@ const server = http.createServer((request, response) => {
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.locator('#review-confirm').check();
-    await page.getByRole('button', { name: 'Start preview', exact: true }).click();
+    await page.getByRole('button', { name: 'Start installation', exact: true }).click();
     await page.getByRole('button', { name: 'View overview', exact: true }).waitFor({ timeout: 12000 });
     await page.getByRole('button', { name: 'View overview', exact: true }).click();
     await page.getByRole('button', { name: 'Storage', exact: true }).click();
@@ -84,7 +97,7 @@ const server = http.createServer((request, response) => {
     await page.getByRole('button', { name: /Restore a database backup/ }).click();
     assert.equal(await page.locator('#recovery-key').getAttribute('type'), 'password');
     await page.locator('#scenario').selectOption('interrupted');
-    assert.equal(await page.getByRole('button', { name: 'Resume preview', exact: true }).count(), 1);
+    assert.equal(await page.getByRole('button', { name: 'Resume installation', exact: true }).count(), 1);
     await page.setViewportSize({ width: 900, height: 740 });
     await page.locator('#scenario').selectOption('installed');
     await page.screenshot({ path: path.join(artifacts, 'compact.png') });
