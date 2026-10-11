@@ -1,3 +1,3 @@
 # Disposable control-script fixture with DSM's jq; production still uses the unchanged Manager image.
-FROM ghcr.io/frameleaf/frameleaf-manager@sha256:9b880c5201697e7d4175c9024bc887a458bf430db677bd9d01b9bfca5e1c1f7a
+FROM ghcr.io/frameleaf/frameleaf-manager@sha256:6aa95b8a203d69881c8cb92e59796a6fe7ac49b977091768c135e2a8bae469d1
 RUN apt-get update && apt-get install -y --no-install-recommends jq && rm -rf /var/lib/apt/lists/*
