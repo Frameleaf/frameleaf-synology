@@ -141,6 +141,9 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert(proxy.includes('proxy_set_header Cookie $frameleaf_manager_cookie;') && proxy.includes('__Host-frameleaf-manager=[0-9a-f]{64}'));
   assert.equal(fs.statSync(path.join(payload, 'project/ca.key')).mode & 0o777, 0o600);
   assert.equal(fs.statSync(path.join(payload, 'project/setup-proof')).mode & 0o777, 0o600);
+  console.log('Docker Compose version:', execFileSync('docker', ['compose', 'version', '--short'], { encoding: 'utf8' }).trim());
+  const declared = JSON.parse(execFileSync('docker', ['compose', '-f', path.join(payload, 'project/compose.yaml'), 'config', '--no-interpolate', '--format', 'json'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   const model = JSON.parse(execFileSync('docker', ['compose', '-f', path.join(payload, 'project/compose.yaml'), 'config', '--format', 'json'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   assert.equal(model.services.manager.user, '0:0', 'DSM must preserve the Manager controller identity instead of substituting the package user');
@@ -148,8 +151,20 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.equal(model.services.manager.ports[0].host_ip, '127.0.0.1');
   assert.deepEqual(model.services.manager.entrypoint.slice(0, 2), ['/bin/sh', '-c']);
   assert(model.services.manager.entrypoint[2].includes('flock --nonblock --no-fork') && model.services.manager.entrypoint[2].includes('node /run/frameleaf-runtime.cjs'));
-  for (const name of ['ca.crt', 'ca.key']) assert(model.services.manager.volumes.some(v => v.target === '/run/frameleaf-tls/' + name && v.read_only && v.bind.create_host_path === false));
-  assert(model.services.manager.volumes.some(v => v.target === '/run/frameleaf-setup-proof' && !v.read_only && v.bind.create_host_path === false));
+  const protectedTargets = ['/run/frameleaf-tls/ca.crt', '/run/frameleaf-tls/ca.key', '/run/frameleaf-setup-proof'];
+  console.log('Rendered security mounts:', JSON.stringify(model.services.manager.volumes.filter(v => protectedTargets.includes(v.target))
+    .map(({ type, target, read_only, bind }) => ({ type, target, read_only, bind }))));
+  for (const target of protectedTargets) {
+    const input = declared.services.manager.volumes.find(v => v.target === target);
+    const rendered = model.services.manager.volumes.find(v => v.target === target);
+    assert.equal(input?.type, 'bind');
+    assert.equal(input.bind?.create_host_path, false, `${target}: source must explicitly refuse host-path creation`);
+    assert.equal(rendered?.type, 'bind');
+    // Compose omits false JSON booleans; the raw source contract above must still be explicit.
+    assert([undefined, false].includes(rendered.bind?.create_host_path), `${target}: host-path creation is enabled`);
+    assert.equal(input.read_only ?? false, target !== '/run/frameleaf-setup-proof');
+    assert.equal(rendered.read_only ?? false, target !== '/run/frameleaf-setup-proof');
+  }
   assert.deepEqual(model.services.manager.cap_add, ['DAC_OVERRIDE', 'FOWNER'], 'DSM state folders need access and private-mode changes without changing their host owner');
   assert.deepEqual(model.services.manager.cap_drop, ['ALL']);
   assert.deepEqual(model.services.manager.security_opt, ['no-new-privileges:true']);
@@ -164,6 +179,6 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.deepEqual(privilege, { defaults: { 'run-as': 'package' }, username: 'FrameleafManager' }, 'Unsigned DSM packages must keep every control script unprivileged');
   console.log('PASS: authenticated SPK assembly, native UI ownership, Manager-only pinned image, read-only UI, actual preinst/postinst/upgrade scripts, invalid settings refused and host data preserved. Manager trust responses were explicit fixtures. SDK input: ' + (process.env.DSM_SDK_UI ? 'actual vendor output' : 'synthetic fixture'));
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
-  try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project', '/fixture/unpack/payload/ui/connect.json', '/fixture/@appdata/FrameleafManager'], { stdio: 'ignore' }); } catch {}
+  try { execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/fixture`, '--entrypoint', 'rm', image, '-rf', '/fixture/unpack/payload/project', '/fixture/unpack/payload/ui', '/fixture/@appdata/FrameleafManager'], { stdio: 'ignore' }); } catch {}
   fs.rmSync(directory, { recursive: true, force: true });
 });
