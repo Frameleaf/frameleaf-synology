@@ -7,7 +7,7 @@ permissions:
 jobs:
   prototype:
     if: github.repository == 'Frameleaf/frameleaf-synology'
-    runs-on: ubuntu-24.04
+    runs-on: namespace-profile-fl
     steps:
       - name: Require the private product repository
         env:
