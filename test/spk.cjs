@@ -129,6 +129,8 @@ test "$(stat -c %a /volume2/manager-state)" = 700
 export SYNOPKG_PKGDEST=/volume1/unpack/payload SYNOPKG_PKGVAR=/volume1/@appdata/FrameleafManager
 sh /volume1/unpack/scripts/postupgrade
 test -d /volume1/media && test -d /volume1/databases && test -d /volume1/manager-state
+# Restore the fixture env owner for host Compose after the package-user upgrade checks.
+chown ${process.getuid()}:${process.getgid()} /volume1/unpack/payload/project/.env
 cat /volume1/unpack/payload/ui/connect.json`;
   const connection = execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/volume1`,
     '--entrypoint', '/bin/sh', image, '-c', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });

@@ -31,3 +31,24 @@ jobs:
           chmod 700 "$RUNNER_TEMP/frameleaf-dsm-tools/jq"
           printf '%s\n' "$RUNNER_TEMP/frameleaf-dsm-tools" >> "$GITHUB_PATH"
       - run: npm test
+      - name: Check out the pinned Manager release contracts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: Frameleaf/frameleaf-app
+          ref: 3b2d5d94b1b32680f10cc896eda7e26891136b0a
+          path: frameleaf-app
+          persist-credentials: false
+      - name: Install the pinned Manager verifier dependencies
+        run: npm ci --prefix "$GITHUB_WORKSPACE/frameleaf-app/manager" --ignore-scripts
+      - name: Build the disposable DSM fixture from the pinned Manager image
+        run: docker build -f test/Dockerfile.dsm -t frameleaf-synology-dsm-fixture:ci .
+      - name: Check Manager HTTPS, framed sessions and TLS recovery
+        env:
+          MANAGER_TEST_IMAGE: frameleaf-synology-dsm-fixture:ci
+        run: npm run test:manager
+      - name: Check authenticated SPK assembly and package lifecycle
+        env:
+          FRAMELEAF_APP_SOURCE: ${{ github.workspace }}/frameleaf-app
+          NODE_PATH: ${{ github.workspace }}/frameleaf-app/manager/node_modules
+          MANAGER_TEST_IMAGE: frameleaf-synology-dsm-fixture:ci
+        run: npm run test:packaging

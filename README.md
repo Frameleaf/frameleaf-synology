@@ -74,3 +74,10 @@ MANAGER_TEST_IMAGE=frameleaf-synology-dsm-fixture:local npm run test:packaging
 
 These container checks use only newly created disposable folders. The SPK check
 labels its synthetic release/SDK fixtures; they are not production receipts.
+
+Private CI runs the Manager runtime and SPK lifecycle checks after the existing
+prototype, native component, UI and setup checks. Release contracts and YAML
+dependencies come from app commit `3b2d5d94b1b32680f10cc896eda7e26891136b0a`;
+the disposable DSM image extends the published Manager digest pinned in
+`test/Dockerfile.dsm`. These are separate source and runtime inputs. CI does not
+compile the vendor SDK or establish physical DSM acceptance.
