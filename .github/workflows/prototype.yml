@@ -20,7 +20,11 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
-          cache: npm
+      # The cache action has no npm mode, so the npm cache directory goes in by path.
+      - uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
+        with:
+          cache: playwright
+          path: /home/runner/.npm
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
       - name: Use DSM-compatible jq 1.5 for setup checks
