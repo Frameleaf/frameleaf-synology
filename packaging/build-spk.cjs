@@ -4,6 +4,27 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { gzipSync } = require('node:zlib');
+
+function archive(root, output) {
+  const members = [];
+  const visit = (name) => {
+    const file = path.join(root, name), stat = fs.lstatSync(file);
+    assert(stat.isFile() || stat.isDirectory(), 'Package members must be regular files or directories');
+    fs.chmodSync(file, stat.isDirectory() || (stat.mode & 0o111) ? 0o755 : 0o644);
+    fs.utimesSync(file, 0, 0);
+    members.push(name);
+    if (stat.isDirectory()) for (const entry of fs.readdirSync(file).sort()) visit(path.posix.join(name, entry));
+  };
+  visit('.');
+  const version = execFileSync('tar', ['--version'], { encoding: 'utf8' });
+  const ownership = version.startsWith('bsdtar')
+    ? ['--uid', '0', '--gid', '0', '--uname', '', '--gname', '']
+    : ['--owner=0', '--group=0', '--numeric-owner'];
+  // Use the admitted tar implementation; gzip header timestamps must not vary between builds.
+  execFileSync('tar', ['-cf', output, '-C', root, '--format=ustar', '--no-recursion', '-b', '20', ...ownership, ...members],
+    { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+}
 
 async function buildSpk(manifestFile, sdkUi, output, version, verification = {}) {
   assert.match(version, /^\d+\.\d+\.\d+-[1-9][0-9]*$/);
@@ -45,11 +66,12 @@ async function buildSpk(manifestFile, sdkUi, output, version, verification = {})
     fs.writeFileSync(path.join(payload, 'project/compose.yaml'), compose);
     fs.copyFileSync(path.join(source, 'runtime.cjs'), path.join(payload, 'project/runtime.cjs'));
     fs.writeFileSync(path.join(payload, 'project/manager-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-    execFileSync('tar', ['-czf', path.join(stage, 'package.tgz'), '-C', payload, '.']);
+    const payloadTar = path.join(temp, 'payload.tar');
+    archive(payload, payloadTar);
+    fs.writeFileSync(path.join(stage, 'package.tgz'), gzipSync(fs.readFileSync(payloadTar), { level: 9 }));
     fs.mkdirSync(output, { recursive: true });
     const file = path.join(output, `FrameleafManager-noarch-${version}.spk`);
-    execFileSync('tar', ['-cf', file, '-C', stage, 'INFO', 'package.tgz', 'scripts', 'conf', 'WIZARD_UIFILES',
-      'LICENSE', 'THIRD_PARTY_NOTICES.md', 'PACKAGE_ICON.PNG', 'PACKAGE_ICON_256.PNG']);
+    archive(stage, file);
     return file;
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }
