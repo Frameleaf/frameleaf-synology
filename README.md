@@ -1,5 +1,8 @@
 # Frameleaf for Synology
 
+See [native release and Package Center submission](packaging/SUBMISSION.md)
+for the official-toolkit build workflow, private SPK publication and submission steps.
+
 Private source and distribution home for Frameleaf's commercial native Synology
 DSM application. The interactive design was approved on October 7, 2026.
 

@@ -44,8 +44,14 @@ jobs:
           persist-credentials: false
       - name: Install the pinned Manager verifier dependencies
         run: npm ci --prefix "$GITHUB_WORKSPACE/frameleaf-app/manager" --ignore-scripts
+      - name: Set up an explicit builder for the disposable DSM fixture
+        id: buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker-container
+          driver-opts: image=mirror.gcr.io/moby/buildkit@sha256:b059f8d7226d0b326bc871af489a5dddf65e36af4d20d14251b072974d9ee87c
       - name: Build the disposable DSM fixture from the pinned Manager image
-        run: docker build -f test/Dockerfile.dsm -t frameleaf-synology-dsm-fixture:ci .
+        run: docker buildx build --builder '${{ steps.buildx.outputs.name }}' --load --progress=plain -t frameleaf-synology-dsm-fixture:ci - < test/Dockerfile.dsm
       - name: Check Manager HTTPS, framed sessions and TLS recovery
         env:
           MANAGER_TEST_IMAGE: frameleaf-synology-dsm-fixture:ci
