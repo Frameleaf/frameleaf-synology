@@ -14,6 +14,8 @@ declare -F AskPlatform LoadPlatformRelated SetupDSMBuildNumber GenerateEnvMak > 
 AskPlatform --avoton
 LoadPlatformRelated
 SetupDSMBuildNumber
+# Vendor bin directories are root-owned mode 0555; the generator creates compiler wrapper links.
+chmod u+w "$ToolChainBin32" "$ToolChainBin64"
 GenerateEnvMak
 test "$PLATFORM_ABBR" = avoton
 /usr/syno/bin/GenerateModuleFiles.php /source/frameleaf-ui
