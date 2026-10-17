@@ -79,7 +79,7 @@ jobs:
         env:
           MANAGER_TEST_IMAGE: frameleaf-synology-dsm-fixture:release
         run: |
-          docker build -f test/Dockerfile.dsm -t "$MANAGER_TEST_IMAGE" .
+          docker build -t "$MANAGER_TEST_IMAGE" - < test/Dockerfile.dsm
           npm run test:manager
           npm run test:packaging
           node --test test/sdk-build.test.cjs

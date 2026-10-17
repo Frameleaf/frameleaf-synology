@@ -45,7 +45,7 @@ jobs:
       - name: Install the pinned Manager verifier dependencies
         run: npm ci --prefix "$GITHUB_WORKSPACE/frameleaf-app/manager" --ignore-scripts
       - name: Build the disposable DSM fixture from the pinned Manager image
-        run: docker build -f test/Dockerfile.dsm -t frameleaf-synology-dsm-fixture:ci .
+        run: docker build -t frameleaf-synology-dsm-fixture:ci - < test/Dockerfile.dsm
       - name: Check Manager HTTPS, framed sessions and TLS recovery
         env:
           MANAGER_TEST_IMAGE: frameleaf-synology-dsm-fixture:ci
