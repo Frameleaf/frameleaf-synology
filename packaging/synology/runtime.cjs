@@ -1,7 +1,7 @@
 // Original package bootstrap; run under Manager's flock inside the published image.
 const fs = require('node:fs');
 const path = require('node:path');
-const { X509Certificate, createPrivateKey, randomBytes } = require('node:crypto');
+const { X509Certificate, createPrivateKey } = require('node:crypto');
 const { isIP } = require('node:net');
 const { execFileSync, spawn } = require('node:child_process');
 process.umask(0o077);
@@ -39,16 +39,6 @@ if (!valid || expiring()) {
   fs.renameSync(file('tls.crt.tmp'), file('tls.crt'));
   fs.unlinkSync(file('tls.csr.tmp'));
 }
-// The package-owned file is pre-created at mode 0600 and mounted individually.
-// Updating in place preserves its host owner without granting the container CHOWN.
-const setupProof = '/run/frameleaf-setup-proof';
-if (!fs.lstatSync(setupProof).isFile() || (fs.statSync(setupProof).mode & 0o777) !== 0o600) throw Error('Unsafe DSM setup proof file');
-try { fs.writeFileSync(file('claim-key'), randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' }); }
-catch (error) { if (error.code !== 'EEXIST') throw error; }
-if (!fs.lstatSync(file('claim-key')).isFile()) throw Error('Unsafe Manager bootstrap file');
-const proof = fs.readFileSync(file('claim-key'), 'utf8').trim();
-if (!/^[0-9a-f]{64}$/.test(proof)) throw Error('Invalid Manager bootstrap proof');
-fs.writeFileSync(setupProof, proof);
 // Manager remains a separate executable; its normal shutdown preserves durable recovery.
 const manager = spawn('node', ['/app/manager/build/main.js'], { stdio: 'inherit' });
 let stopping = false;

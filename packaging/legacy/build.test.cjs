@@ -132,7 +132,7 @@ test('authenticated release packaging, negative trust cases, and Synology worker
     };
     const trusted = {
       head_sha: sha,
-      head_branch: 'fork/main',
+      head_branch: 'main',
       head_repository: { full_name: REPOSITORY },
       event: 'push',
       status: 'completed',
@@ -188,9 +188,12 @@ test('authenticated release packaging, negative trust cases, and Synology worker
     assert(calls.some((args) => args[0] === 'verify-attestation' && args.at(-1) === nas.images.server));
     const read = (name) => fs.readFileSync(path.join(output, name), 'utf8');
     const unraidServer = read('unraid/templates/frameleaf-server.xml');
-    assert(unraidServer.includes(nas.images.server));
+    // Templates reference :latest (owner rule); the attested digest is still verified above.
+    assert(unraidServer.includes('<Repository>ghcr.io/frameleaf/frameleaf-server:latest</Repository>'));
     // FL-291: the stop timeout must exceed FRAMELEAF_SHUTDOWN_DEADLINE_SECONDS (9 s by default)
-    assert(unraidServer.includes('<ExtraParams>--stop-timeout=10</ExtraParams>'));
+    const extraParams = unraidServer.match(/<ExtraParams>([^<]*)<\/ExtraParams>/)?.[1] ?? '';
+    assert.match(extraParams, /^--stop-timeout=10(?: |$)/);
+    assert.equal(extraParams.match(/--stop-timeout\b/g)?.length, 1);
     assert(
       read('truenas/ix-dev/community/frameleaf/templates/docker-compose.yaml').includes(
         'server_container.set_grace_period(10)',
@@ -204,7 +207,7 @@ test('authenticated release packaging, negative trust cases, and Synology worker
       unraidServer,
       /<Config Name="Machine learning" Target="FRAMELEAF_MACHINE_LEARNING_ENABLED" Default=""[^>]*><\/Config>/,
     );
-    assert(read('unraid/templates/frameleaf-ml.xml').includes(nas.images.machineLearning));
+    assert(read('unraid/templates/frameleaf-ml.xml').includes('<Repository>ghcr.io/frameleaf/frameleaf-machine-learning:latest</Repository>'));
     const values = read('truenas/ix-dev/community/frameleaf/ix_values.yaml');
     assert(values.includes('repository: "ghcr.io/frameleaf/frameleaf-postgres"'));
     assert(values.includes(`19beta4-pgvector0.8.7@${digest(8)}`));
