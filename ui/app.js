@@ -23,7 +23,7 @@ function localLink(base, port) {
   } catch { return ''; }
 }
 const link = (href, text) => href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : 'Unavailable';
-const json = (form, name) => { try { const value = JSON.parse(form.elements[name].value || '{}'); if (value && typeof value === 'object' && !Array.isArray(value)) return value; } catch {} throw new Error('Enter a JSON object'); };
+const json = (form, name) => { try { const value = JSON.parse(form.elements[name].value); if (value && typeof value === 'object' && !Array.isArray(value)) return value; } catch {} throw new Error('Enter a JSON object'); };
 const date = value => value ? new Date(value).toLocaleString() : 'Unavailable';
 const bytes = value => Number.isFinite(value) ? `${(value / 1024 ** 3).toFixed(1)} GB` : 'Unavailable';
 const values = form => Object.fromEntries(new FormData(form));
@@ -71,7 +71,7 @@ async function render() {
   if (state.page === 'Overview') {
     body = panel(install?.name || 'Frameleaf library', install ? `<dl class="kv"><dt>Release</dt><dd>${esc(install.release)}</dd><dt>Photos and videos</dt><dd>${esc(d.summary?.assets ?? 'Unavailable')}</dd><dt>Albums</dt><dd>${esc(d.summary?.albums ?? 'Unavailable')}</dd><dt>Users</dt><dd>${esc(d.summary?.users ?? 'Unavailable')}</dd></dl><div class="actions space-top">${button('Open library', 'open-library', true)}${button('Library setup', 'page:Library setup')}${button('Refresh', 'refresh')}</div>` : `<p>Create a new library, import an existing Immich library, or restore an encrypted database backup.</p><div class="space-top">${button('Library setup', 'page:Library setup', true)}</div>`);
     if (d.librarySetup && !d.onboardingFinished) body += notice('Library preparation', `Current phase: ${d.librarySetup.phase || 'Unavailable'}. Setup finishes only when the server confirms readiness.`);
-    body += panel('Processing', `<p><strong>${esc(processor(d.host?.acceleration))}</strong></p><p class="small muted">${hasGpu(d.host?.acceleration) ? 'Detected on this server. Machine learning uses it.' : 'No supported graphics card detected. Machine learning runs on the CPU.'}</p>`);
+    body += panel('Processing', `<p><strong>${esc(processor(d.host?.acceleration))}</strong></p><p class="small muted">${hasGpu(d.host?.acceleration) ? 'Detected on this server.' : 'No supported graphics card detected.'}${install?.ml ? (hasGpu(d.host?.acceleration) ? ' Machine learning uses it.' : ' Machine learning runs on the CPU.') : ''}</p>`);
     const others = (d.installations || []).filter(item => !item.current);
     if (others.length) body += panel('Other libraries on this server', table(['Library', 'Status', 'Open', 'Manager'], others.map(item => [esc(item.name), item.running ? 'Running' : 'Stopped', item.appPort ? link(localLink(state.dashboard.appUrl, item.appPort), `Port ${item.appPort}`) : 'Unavailable', link(localLink(item.managerUrl), 'Open Manager')])));
     body += panel('Recent activity', operations());

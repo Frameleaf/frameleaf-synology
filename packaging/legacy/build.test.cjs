@@ -191,7 +191,9 @@ test('authenticated release packaging, negative trust cases, and Synology worker
     // Templates reference :latest (owner rule); the attested digest is still verified above.
     assert(unraidServer.includes('<Repository>ghcr.io/frameleaf/frameleaf-server:latest</Repository>'));
     // FL-291: the stop timeout must exceed FRAMELEAF_SHUTDOWN_DEADLINE_SECONDS (9 s by default)
-    assert(/<ExtraParams>--stop-timeout=10( [^<]*)?<\/ExtraParams>/.test(unraidServer));
+    const extraParams = unraidServer.match(/<ExtraParams>([^<]*)<\/ExtraParams>/)?.[1] ?? '';
+    assert.match(extraParams, /^--stop-timeout=10(?: |$)/);
+    assert.equal(extraParams.match(/--stop-timeout\b/g)?.length, 1);
     assert(
       read('truenas/ix-dev/community/frameleaf/templates/docker-compose.yaml').includes(
         'server_container.set_grace_period(10)',

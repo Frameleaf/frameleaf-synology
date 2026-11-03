@@ -7,7 +7,7 @@ const calls = [];
 let containerServices = { 'frameleaf-server': { environment: { TZ: 'America/Edmonton' }, mounts: [] } };
 let sourceSettings = { ffmpeg: { crf: 23 } };
 let signedIn = false, running = true, unlocked = false, claimed = true, unavailable = false;
-let installation = { name: 'Home library', release: 'frameleaf-v3.1.0-1', databasePath: '/volume1/docker/databases/new', mounts: [{ source: '/volume1/photos', target: '/data', readOnly: false }] };
+let installation = { name: 'Home library', ml: true, release: 'frameleaf-v3.1.0-1', databasePath: '/volume1/docker/databases/new', mounts: [{ source: '/volume1/photos', target: '/data', readOnly: false }] };
 const server = http.createServer(async (request, response) => {
   if (request.url === '/webman/3rdparty/FrameleafManager/setup.cgi') {
     let raw = ''; for await (const chunk of request) raw += chunk;
@@ -71,6 +71,7 @@ let base;
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
     await page.getByText('Intel GPU', { exact: true }).waitFor();
+    await page.getByText('Detected on this server. Machine learning uses it.', { exact: true }).waitFor();
     assert.equal(await page.getByRole('link', { name: 'Port 2290', exact: true }).getAttribute('href'), 'http://127.0.0.1:2290');
     assert(await page.getByText('Family <b>archive</b>', { exact: true }).isVisible(), 'Other library names are escaped');
     for (const name of ['Library setup', 'Services', 'Storage', 'Database backups', 'Updates', 'Activity', 'Settings']) {
@@ -91,6 +92,9 @@ let base;
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Container settings', exact: true }).click();
     assert.match(await page.getByLabel('Settings (JSON)').inputValue(), /America\/Edmonton/);
+    await page.getByLabel('Settings (JSON)').fill('');
+    await page.getByRole('button', { name: 'Apply settings', exact: true }).click();
+    await page.getByText('Enter a JSON object', { exact: true }).waitFor();
     await page.getByLabel('Settings (JSON)').fill('[1]');
     await page.getByRole('button', { name: 'Apply settings', exact: true }).click();
     await page.getByText('Enter a JSON object', { exact: true }).waitFor();
