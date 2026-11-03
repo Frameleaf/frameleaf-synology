@@ -6,7 +6,7 @@ const path = require('node:path');
 const https = require('node:https');
 const { execFileSync, spawn } = require('node:child_process');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'synology-setup-'));
-const proof = 'a'.repeat(64), password = 'disposable fixture\npassword ☃';
+const password = 'disposable fixture\npassword ☃';
 const calls = [];
 let server;
 (async () => {
@@ -14,7 +14,6 @@ let server;
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout',
     path.join(directory, 'key.pem'), '-out', path.join(directory, 'project/ca.crt'), '-subj', '/CN=nas.example',
     '-addext', 'subjectAltName=DNS:nas.example'], { stdio: 'ignore' });
-  fs.writeFileSync(path.join(directory, 'project/setup-proof'), proof, { mode: 0o600 });
   fs.writeFileSync(path.join(directory, 'authenticate.cgi'), '#!/bin/sh\n[ "$HTTP_X_SYNO_TOKEN" = fixture-dsm-csrf ] || exit 0\ncase "$HTTP_COOKIE" in fixture-session=admin) printf owner;; fixture-session=member) printf member;; esac\n', { mode: 0o755 });
   fs.writeFileSync(path.join(directory, 'bin/id'), '#!/bin/sh\ncase "$3" in owner) printf "users administrators\\n";; member) printf "users\\n";; *) exit 1;; esac\n', { mode: 0o755 });
   const source = fs.readFileSync(path.join(__dirname, '../packaging/synology/setup.cgi'), 'utf8');
@@ -38,7 +37,7 @@ let server;
       HTTP_COOKIE: 'fixture-session=admin', HTTP_X_SYNO_TOKEN: 'fixture-dsm-csrf', ...overrides } });
     let output = '', error = '';
     child.stdout.on('data', chunk => output += chunk); child.stderr.on('data', chunk => error += chunk);
-    child.on('error', reject); child.on('exit', () => { assert(!error.includes(password) && !error.includes(proof)); resolve(output); });
+    child.on('error', reject); child.on('exit', () => { assert(!error.includes(password)); resolve(output); });
     child.stdin.on('error', () => {}); child.stdin.end(body);
   });
   for (const change of [{ HTTP_X_SYNO_TOKEN: '' }, { HTTP_X_SYNO_TOKEN: 'expired-token' }, { HTTP_COOKIE: '' }, { HTTP_COOKIE: 'fixture-session=expired' }, { HTTP_COOKIE: 'fixture-session=member' },
@@ -47,21 +46,17 @@ let server;
     assert.match(await invoke(change), /^Status: (400|403|405|413|415) /);
     assert.equal(calls.length, 0, 'Refused requests must never reach Manager');
   }
-  for (const body of ['invalid json', JSON.stringify({ name: 'Fixture owner', password, proof: 'forged' })]) {
+  const extra = JSON.stringify({ name: 'Fixture owner', password, proof: 'a'.repeat(64) });
+  for (const body of ['invalid json', '[]', extra, JSON.stringify({ name: 'Fixture owner' }), input + input]) {
     assert.match(await invoke({}, body), /^Status: 400 /); assert.equal(calls.length, 0);
   }
-  for (const invalid of [proof + '\n', 'x'.repeat(64), 'short']) {
-    fs.writeFileSync(path.join(directory, 'project/setup-proof'), invalid);
-    assert.match(await invoke(), /^Status: (400|503) /); assert.equal(calls.length, 0);
-  }
-  fs.writeFileSync(path.join(directory, 'project/setup-proof'), proof);
   const result = await invoke();
   assert.match(result, /^Status: 201 /);
   assert(result.includes('Set-Cookie: __Host-frameleaf-manager=fixture-session; Secure; HttpOnly; Path=/'));
   assert(result.includes('"csrf":"fixture-csrf"'));
-  assert(!result.includes(proof) && !result.includes(password));
+  assert(!result.includes(password));
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].input, { name: 'Fixture owner', password, proof });
+  assert.deepEqual(calls[0].input, { name: 'Fixture owner', password });
   assert.equal(calls[0].url, '/manager-api/claim');
   assert.equal(calls[0].headers.host, 'nas.example:5001');
   assert.equal(calls[0].headers.origin, 'https://nas.example:5001');
@@ -69,5 +64,5 @@ let server;
   assert.equal(calls[0].headers['x-syno-token'], undefined, 'DSM CSRF tokens must stay in the DSM authentication helper');
   server.close();
   assert.match(await invoke(), /^Status: 503 /, 'A stopped Manager must fail without disclosing request data');
-  console.log('PASS: DSM administrator setup, expired/missing/member sessions refused, origin/method/body guards, verified upstream TLS, private proof and session-cookie forwarding.');
+  console.log('PASS: DSM administrator setup, expired/missing/member sessions refused, origin/method/body guards, exact name/password body, verified upstream TLS and session-cookie forwarding.');
 })().catch(error => { console.error(error.message); process.exitCode = 1; }).finally(() => { server?.close(); fs.rmSync(directory, { recursive: true, force: true }); });

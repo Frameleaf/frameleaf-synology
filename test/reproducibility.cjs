@@ -15,7 +15,7 @@ const manifest = { schemaVersion: 1, component: 'frameleaf-manager', repository:
   architectures: ['amd64', 'arm64'].map(architecture => ({ architecture, sourceCommit,
     repository: 'Frameleaf/frameleaf-app', runId: '123', runAttempt: '1', digest,
     configDigest: digest, archiveSha256: 'c'.repeat(64), rootfsDiffIds: [digest], smoke: 'passed' })) };
-const request = async () => ({ head_sha: sourceCommit, head_branch: 'master/frameleaf-implementation',
+const request = async () => ({ head_sha: sourceCommit, head_branch: 'main',
   head_repository: { full_name: manifest.repository }, event: 'workflow_dispatch', status: 'completed',
   conclusion: 'success', path: '.github/workflows/manager.yml', run_attempt: 1 });
 const run = (program, args) => {

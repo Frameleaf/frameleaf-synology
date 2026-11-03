@@ -9,6 +9,21 @@ const notice = (title, text) => `<div class="notice"><div><strong>${esc(title)}<
 const field = (label, name, value = '', type = 'text', extra = '') => `<div class="field"><label for="${esc(name)}">${esc(label)}</label><input id="${esc(name)}" name="${esc(name)}" type="${type}" value="${esc(value)}" ${extra}></div>`;
 const select = (label, name, choices) => `<div class="field"><label for="${name}">${esc(label)}</label><select id="${name}" name="${name}" required>${choices.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join('')}</select></div>`;
 const table = (headings, rows) => `<div class="table-wrap"><table><thead><tr>${headings.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const textarea = (label, name, value = '', extra = '') => `<div class="field"><label for="${esc(name)}">${esc(label)}</label><textarea id="${esc(name)}" name="${esc(name)}" rows="12" spellcheck="false" ${extra}>${esc(value)}</textarea></div>`;
+const processors = { cuda: 'NVIDIA GPU', rocm: 'AMD GPU', openvino: 'Intel GPU' };
+const hasGpu = acceleration => Object.hasOwn(processors, acceleration ?? '');
+const processor = acceleration => hasGpu(acceleration) ? processors[acceleration] : 'CPU processing';
+// Links to other libraries on this server stay on the DSM hostname, like the library link.
+function localLink(base, port) {
+  try {
+    const url = new URL(base ?? location.origin);
+    if (!['http:', 'https:'].includes(url.protocol) || url.hostname !== location.hostname || url.username || url.password) return '';
+    if (port) { url.protocol = 'http:'; url.port = String(port); }
+    return url.origin;
+  } catch { return ''; }
+}
+const link = (href, text) => href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : 'Unavailable';
+const json = (form, name) => { try { const value = JSON.parse(form.elements[name].value || '{}'); if (value && typeof value === 'object' && !Array.isArray(value)) return value; } catch {} throw new Error('Enter a JSON object'); };
 const date = value => value ? new Date(value).toLocaleString() : 'Unavailable';
 const bytes = value => Number.isFinite(value) ? `${(value / 1024 ** 3).toFixed(1)} GB` : 'Unavailable';
 const values = form => Object.fromEntries(new FormData(form));
@@ -56,6 +71,9 @@ async function render() {
   if (state.page === 'Overview') {
     body = panel(install?.name || 'Frameleaf library', install ? `<dl class="kv"><dt>Release</dt><dd>${esc(install.release)}</dd><dt>Photos and videos</dt><dd>${esc(d.summary?.assets ?? 'Unavailable')}</dd><dt>Albums</dt><dd>${esc(d.summary?.albums ?? 'Unavailable')}</dd><dt>Users</dt><dd>${esc(d.summary?.users ?? 'Unavailable')}</dd></dl><div class="actions space-top">${button('Open library', 'open-library', true)}${button('Library setup', 'page:Library setup')}${button('Refresh', 'refresh')}</div>` : `<p>Create a new library, import an existing Immich library, or restore an encrypted database backup.</p><div class="space-top">${button('Library setup', 'page:Library setup', true)}</div>`);
     if (d.librarySetup && !d.onboardingFinished) body += notice('Library preparation', `Current phase: ${d.librarySetup.phase || 'Unavailable'}. Setup finishes only when the server confirms readiness.`);
+    body += panel('Processing', `<p><strong>${esc(processor(d.host?.acceleration))}</strong></p><p class="small muted">${hasGpu(d.host?.acceleration) ? 'Detected on this server. Machine learning uses it.' : 'No supported graphics card detected. Machine learning runs on the CPU.'}</p>`);
+    const others = (d.installations || []).filter(item => !item.current);
+    if (others.length) body += panel('Other libraries on this server', table(['Library', 'Status', 'Open', 'Manager'], others.map(item => [esc(item.name), item.running ? 'Running' : 'Stopped', item.appPort ? link(localLink(state.dashboard.appUrl, item.appPort), `Port ${item.appPort}`) : 'Unavailable', link(localLink(item.managerUrl), 'Open Manager')])));
     body += panel('Recent activity', operations());
   }
   if (state.page === 'Library setup') {
@@ -65,10 +83,10 @@ async function render() {
       body += panel('Your details', `<form data-form="profile">${field('First name', 'firstName', d.profile?.firstName, 'text', 'required maxlength="80"')}${field('Last name', 'lastName', d.profile?.lastName, 'text', 'maxlength="80"')}${field('Email', 'email', d.profile?.email, 'email', 'required')}${select('Frameleaf account', 'account', [['local', 'Keep these details locally'], ['existing', 'I have a Frameleaf account'], ['create', 'Create a Frameleaf account']])}<button class="btn primary" type="submit">Save details</button></form>`);
     } else {
       const releases = await api('releases');
-      body = panel('Set up your library', `<div class="actions">${button('Create a new library', 'setup:install', true)}${button('Import an Immich library', 'setup:import')}${button('Restore a database backup', 'page:Database backups')}</div>`) + notice('Available releases', releases.length ? releases.map(r => r.tag).join(', ') : 'No authenticated application releases are currently offered. Setup requires an eligible release.');
+      body = panel('Set up your library', `<div class="actions">${button('Create a new library', 'setup:install', true)}${button('Import an Immich library', 'setup:import')}${button('Restore a database backup', 'page:Database backups')}${button('Import settings', 'source-list')}</div><p class="small muted space-top">Before importing, review or adjust the server settings Manager copies from your Immich installation.</p>`) + notice('Available releases', releases.length ? releases.map(r => r.tag).join(', ') : 'No authenticated application releases are currently offered. Setup requires an eligible release.');
     }
   }
-  if (state.page === 'Services') body = panel('Managed services', `<div class="toolbar">${button('Start', 'control:start', false, !install)}${button('Stop', 'control:stop', false, !install)}${button('Restart', 'control:restart', false, !install)}${button('Refresh', 'refresh')}</div>${table(['Service', 'Status', 'Health', 'Log'], (d.services || []).map(service => [esc(service.service), service.running ? 'Running' : 'Stopped', esc(service.health === 'unknown' ? 'Not verified' : service.health), button('View log', `logs:${service.id}`)]))}`);
+  if (state.page === 'Services') body = panel('Managed services', `<div class="toolbar">${button('Start', 'control:start', false, !install)}${button('Stop', 'control:stop', false, !install)}${button('Restart', 'control:restart', false, !install)}${button('Refresh', 'refresh')}${button('Container settings', 'containers', false, !install)}</div>${table(['Service', 'Status', 'Health', 'Log'], (d.services || []).map(service => [esc(service.service), service.running ? 'Running' : 'Stopped', esc(service.health === 'unknown' ? 'Not verified' : service.health), button('View log', `logs:${service.id}`)]))}`);
   if (state.page === 'Storage') {
     const disks = await api('storage');
     body = panel('Mounted folders', table(['Host folder', 'Total', 'Available'], disks.map(disk => [esc(disk.path), bytes(disk.totalBytes), bytes(disk.availableBytes)]))) + notice('Database storage', install ? `Current PostgreSQL directory: ${install.databasePath}. Earlier directories remain available for recovery.` : `Detected database parent: ${d.databaseStorage?.suggestedPath || 'Unavailable'}`) + notice('Media locations', install ? install.mounts.map(m => `${m.source} → ${m.target}${m.readOnly ? ' (read only)' : ''}`).join('\n') : (d.storageRoots || []).join('\n'));
@@ -95,7 +113,11 @@ async function setup(kind) {
   const d = state.dashboard;
   const discovered = kind === 'import' ? await api('sources') : null;
   if (kind === 'import' && !discovered.sources.length) throw new Error('No supported Immich source was found');
-  dialog(kind === 'import' ? 'Import an Immich library' : 'Create a new library', `<form data-form="review" data-kind="${kind}">${field('Library name', 'name', 'My library', 'text', 'required maxlength="120"')}${select('Release', 'tag', releases.map(r => [r.tag, r.tag]))}${kind === 'import' ? select('Source installation', 'sourceId', discovered.sources.map(s => [s.id, `${s.project || s.id.slice(0, 12)} · ${s.version}`])) : select('Media folder', 'mediaPath', d.storageRoots.map(path => [path, path]))}${field('Database parent folder', 'databaseRoot', d.databaseStorage?.suggestedPath, 'text', 'required')}${field('Library web port', 'port', '2283', 'number', 'required min="1024" max="65535"')}${select('Machine learning', 'ml', [['false', 'Disabled'], ['true', 'Enabled']])}${notice('Preserve original storage', 'Manager creates a fresh PostgreSQL 19 directory. Imported media stays in place. The review checks the source, release, disk paths, backup and service cutover before installation.')}<button class="btn primary" type="submit">Review installation</button></form>`);
+  dialog(kind === 'import' ? 'Import an Immich library' : 'Create a new library', `<form data-form="review" data-kind="${kind}">${field('Library name', 'name', 'My library', 'text', 'required maxlength="120"')}${select('Release', 'tag', releases.map(r => [r.tag, r.tag]))}${kind === 'import' ? select('Source installation', 'sourceId', discovered.sources.map(s => [s.id, `${s.project || s.id.slice(0, 12)} · ${s.version}`])) : select('Media folder', 'mediaPath', d.storageRoots.map(path => [path, path]))}${field('Database parent folder', 'databaseRoot', d.databaseStorage?.suggestedPath, 'text', 'required')}${field('Library web port', 'port', String(d.suggestedPort ?? 2283), 'number', 'required min="1024" max="65535"')}${select('Machine learning', 'ml', hasGpu(d.host?.acceleration) ? [['true', 'Enabled'], ['false', 'Disabled']] : [['false', 'Disabled'], ['true', 'Enabled']])}<p class="small muted">Processing: ${esc(processor(d.host?.acceleration))}</p>${notice('Preserve original storage', 'Manager creates a fresh PostgreSQL 19 directory. Imported media stays in place. The review checks the source, release, disk paths, backup and service cutover before installation.')}<button class="btn primary" type="submit">Review installation</button></form>`);
+}
+function sourceSettings(id, result) {
+  const attention = result.source?.unsupportedSettings || [];
+  dialog('Import settings', `<form data-form="source-settings" data-source="${esc(id)}">${attention.length ? notice('Needs attention', `Frameleaf can't use these settings as they are: ${attention.join(', ')}. Adjust or remove them before importing.`) : ''}${textarea('Server settings (JSON)', 'settings', JSON.stringify(result.settings ?? {}, null, 2))}<p class="small muted">Masked values stay unchanged unless you replace them. These edits apply only to this import.</p><div class="actions space-top"><button class="btn primary" type="submit">Save for this import</button>${button('Use Immich settings', `source-reset:${id}`)}</div></form>`);
 }
 function reviewed(title, review, action, choices) {
   const details = { release: review.tag || review.to || review.release, expires: review.expires, choices,
@@ -137,6 +159,18 @@ async function action(value) {
   }
   if (value.startsWith('download:')) { dialog('Confirm protected export', `<form data-form="download" data-path="${esc(value.slice(9))}">${field('Current Manager password', 'password', '', 'password', 'required autocomplete="current-password"')}${notice('Keep the export private', 'Recovery configuration and keys contain secrets. Save them to a secure location.')}<button class="btn primary" type="submit">Download</button></form>`); return; }
   if (value === 'administrator') { dialog('Change Manager administrator', `<form data-form="administrator">${field('Administrator name', 'name', state.dashboard.administrator?.name, 'text', 'required maxlength="120"')}${field('Current password', 'password', '', 'password', 'required autocomplete="current-password"')}${field('New password (optional)', 'newPassword', '', 'password', 'minlength="14" autocomplete="new-password"')}<p>Changing credentials revokes existing sessions.</p><button class="btn primary" type="submit">Save administrator</button></form>`); return; }
+  if (value === 'source-list') {
+    const discovered = await api('sources');
+    if (!discovered.sources.length) throw new Error('No supported Immich source was found');
+    dialog('Import settings', table(['Installation', 'Needs attention', ''], discovered.sources.map(s => [esc(`${s.project || s.id.slice(0, 12)} · ${s.version}`), esc((s.unsupportedSettings || []).join(', ') || 'None'), button('Edit settings', `source-settings:${s.id}`)]))); return;
+  }
+  if (value.startsWith('source-settings:')) { sourceSettings(value.slice(16), await api('source-settings', { sourceId: value.slice(16) })); return; }
+  if (value.startsWith('source-reset:')) { sourceSettings(value.slice(13), await api('source-settings', { sourceId: value.slice(13), settings: null })); toast('Using the settings from your Immich installation.'); return; }
+  if (value === 'containers') {
+    const { services } = await api('container-settings');
+    dialog('Container settings', `<form data-form="containers"><p>Extra environment, folders, memory and CPU limits per service: <code>frameleaf-server</code>, <code>frameleaf-machine-learning</code> and <code>database</code>. Manager keeps its own folders and database settings.</p>${textarea('Settings (JSON)', 'services', JSON.stringify(services ?? {}, null, 2))}<button class="btn primary" type="submit">Apply settings</button></form>`);
+    state.requestKey = crypto.randomUUID(); return;
+  }
   if (value === 'retry-setup') { await api('retry-setup', {}); await refresh(); return; }
   if (value === 'finish-setup') { await api('finish-setup', {}); await refresh(); return; }
 }
@@ -149,6 +183,8 @@ async function submit(form) {
     reviewed('Review installation', review, 'install', choices); return;
   }
   if (kind === 'restore-review') { reviewed('Review database restore', await api('review-restore', { snapshot: form.dataset.snapshot, databaseRoot: input.databaseRoot }), 'restore'); return; }
+  if (kind === 'source-settings') { sourceSettings(form.dataset.source, await api('source-settings', { sourceId: form.dataset.source, settings: json(form, 'settings') })); toast('Settings saved for this import.'); return; }
+  if (kind === 'containers') { await api('container-settings', { services: json(form, 'services'), key: state.requestKey }); $('#dialog').close(); state.page = 'Activity'; await refresh(); return; }
   if (kind === 'unlock') { await api('unlock-backups', input); form.reset(); $('#dialog').close(); await render(); return; }
   if (kind === 'administrator') { if (!input.newPassword) delete input.newPassword; const result = await api('administrator', input); form.reset(); state.csrf = result.csrf; $('#dialog').close(); await refresh(); return; }
   if (kind === 'profile') {

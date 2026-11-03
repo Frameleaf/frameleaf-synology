@@ -49,10 +49,6 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ${TLS_HOST}/setup-proof
-        target: /run/frameleaf-setup-proof
-        bind: {create_host_path: false}
-      - type: bind
         source: ${STATE}
         target: ${STATE}
         bind: {create_host_path: false}

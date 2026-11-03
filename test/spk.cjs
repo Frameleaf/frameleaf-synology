@@ -14,7 +14,7 @@ const manifest = { schemaVersion: 1, component: 'frameleaf-manager', repository:
   architectures: ['amd64', 'arm64'].map(architecture => ({ architecture, sourceCommit,
     repository: 'Frameleaf/frameleaf-app', runId: '123', runAttempt: '1', digest,
     configDigest: digest, archiveSha256: 'c'.repeat(64), rootfsDiffIds: [digest], smoke: 'passed' })) };
-const request = async () => ({ head_sha: sourceCommit, head_branch: 'master/frameleaf-implementation',
+const request = async () => ({ head_sha: sourceCommit, head_branch: 'main',
   head_repository: { full_name: manifest.repository }, event: 'workflow_dispatch', status: 'completed',
   conclusion: 'success', path: '.github/workflows/manager.yml', run_attempt: 1 });
 const run = (program, args) => {
@@ -140,7 +140,8 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert(proxy.includes('proxy_ssl_trusted_certificate /var/packages/FrameleafManager/target/project/ca.crt;'));
   assert(proxy.includes('proxy_set_header Cookie $frameleaf_manager_cookie;') && proxy.includes('__Host-frameleaf-manager=[0-9a-f]{64}'));
   assert.equal(fs.statSync(path.join(payload, 'project/ca.key')).mode & 0o777, 0o600);
-  assert.equal(fs.statSync(path.join(payload, 'project/setup-proof')).mode & 0o777, 0o600);
+  assert(!fs.existsSync(path.join(payload, 'project/setup-proof')));
+  assert(proxy.includes('if ($uri ~* "^/frameleaf-manager/manager-api/claim/*$") { return 403; }'), 'Only setup.cgi may claim Manager');
   console.log('Docker Compose version:', execFileSync('docker', ['compose', 'version', '--short'], { encoding: 'utf8' }).trim());
   const declared = JSON.parse(execFileSync('docker', ['compose', '-f', path.join(payload, 'project/compose.yaml'), 'config', '--no-interpolate', '--format', 'json'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
@@ -151,7 +152,7 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.equal(model.services.manager.ports[0].host_ip, '127.0.0.1');
   assert.deepEqual(model.services.manager.entrypoint.slice(0, 2), ['/bin/sh', '-c']);
   assert(model.services.manager.entrypoint[2].includes('flock --nonblock --no-fork') && model.services.manager.entrypoint[2].includes('node /run/frameleaf-runtime.cjs'));
-  const protectedTargets = ['/run/frameleaf-tls/ca.crt', '/run/frameleaf-tls/ca.key', '/run/frameleaf-setup-proof'];
+  const protectedTargets = ['/run/frameleaf-tls/ca.crt', '/run/frameleaf-tls/ca.key'];
   console.log('Rendered security mounts:', JSON.stringify(model.services.manager.volumes.filter(v => protectedTargets.includes(v.target))
     .map(({ type, target, read_only, bind }) => ({ type, target, read_only, bind }))));
   for (const target of protectedTargets) {
@@ -162,8 +163,8 @@ cat /volume1/unpack/payload/ui/connect.json`;
     assert.equal(rendered?.type, 'bind');
     // Compose omits false JSON booleans; the raw source contract above must still be explicit.
     assert([undefined, false].includes(rendered.bind?.create_host_path), `${target}: host-path creation is enabled`);
-    assert.equal(input.read_only ?? false, target !== '/run/frameleaf-setup-proof');
-    assert.equal(rendered.read_only ?? false, target !== '/run/frameleaf-setup-proof');
+    assert.equal(input.read_only, true);
+    assert.equal(rendered.read_only, true);
   }
   assert.deepEqual(model.services.manager.cap_add, ['DAC_OVERRIDE', 'FOWNER'], 'DSM state folders need access and private-mode changes without changing their host owner');
   assert.deepEqual(model.services.manager.cap_drop, ['ALL']);

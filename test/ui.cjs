@@ -4,6 +4,8 @@ const path = require('node:path');
 const http = require('node:http');
 const { chromium } = require('playwright');
 const calls = [];
+let containerServices = { 'frameleaf-server': { environment: { TZ: 'America/Edmonton' }, mounts: [] } };
+let sourceSettings = { ffmpeg: { crf: 23 } };
 let signedIn = false, running = true, unlocked = false, claimed = true, unavailable = false;
 let installation = { name: 'Home library', release: 'frameleaf-v3.1.0-1', databasePath: '/volume1/docker/databases/new', mounts: [{ source: '/volume1/photos', target: '/data', readOnly: false }] };
 const server = http.createServer(async (request, response) => {
@@ -33,7 +35,7 @@ const server = http.createServer(async (request, response) => {
   if (endpoint === 'login') { signedIn = true; reply({ csrf: 'fixture-csrf' }); return; }
   if (!signedIn) { reply({ code: 'sign_in_required' }, 401); return; }
   if (request.method === 'POST' && request.headers['x-csrf-token'] !== 'fixture-csrf') { reply({ code: 'invalid_csrf' }, 403); return; }
-  if (endpoint === 'dashboard') { reply({ csrf: 'fixture-csrf', installation, administrator: { name: 'Owner <script>window.leak=true</script>' }, managerOrigin: base, backupRoot: '/volume1/backups', host: { name: 'diskstation', available: true }, services: [{ id: 'a'.repeat(64), service: 'server', running, health: 'unknown' }], operations: [], storageRoots: ['/volume1/photos'], databaseStorage: { suggestedPath: '/volume1/docker/databases' }, summary: { assets: 42, users: 1, albums: 2 } }); return; }
+  if (endpoint === 'dashboard') { reply({ csrf: 'fixture-csrf', installation, administrator: { name: 'Owner <script>window.leak=true</script>' }, managerOrigin: base, backupRoot: '/volume1/backups', host: { name: 'diskstation', available: true, acceleration: 'openvino' }, installations: [{ name: 'Home library', current: true, running: true, appPort: 2283, managerUrl: null }, { name: 'Family <b>archive</b>', current: false, running: false, appPort: 2290, managerUrl: null }], suggestedPort: 2291, appUrl: base.replace(/:\d+$/, ':2283'), services: [{ id: 'a'.repeat(64), service: 'server', running, health: 'unknown' }], operations: [], storageRoots: ['/volume1/photos'], databaseStorage: { suggestedPath: '/volume1/docker/databases' }, summary: { assets: 42, users: 1, albums: 2 } }); return; }
   if (endpoint === 'storage') { reply([{ path: '/volume1/photos', totalBytes: 1024 ** 4, availableBytes: 1024 ** 3 }]); return; }
   if (endpoint === 'releases') { reply([{ tag: 'frameleaf-v3.1.0-1' }, { tag: 'frameleaf-v3.1.0-2' }]); return; }
   if (endpoint === 'control') { running = input.action !== 'stop'; reply({ id: 'fixture-operation' }); return; }
@@ -46,6 +48,9 @@ const server = http.createServer(async (request, response) => {
   if (endpoint === 'install') { reply({ id: 'fixture-operation' }); return; }
   if (endpoint === 'review-update') { reply({ id: 'update-review', from: 'frameleaf-v3.1.0-1', to: input.tag, recovery: 'Database only' }); return; }
   if (endpoint === 'restore' || endpoint === 'update') { reply({ id: 'fixture-operation' }); return; }
+  if (endpoint === 'container-settings') { if (input) { containerServices = input.services; reply({ id: 'fixture-operation' }); } else reply({ services: containerServices }); return; }
+  if (endpoint === 'sources') { reply({ sources: [{ id: 'c'.repeat(64), project: 'immich', version: 'v2.1.0', unsupportedSettings: ['oauth'] }], refused: [] }); return; }
+  if (endpoint === 'source-settings') { if (input.settings !== undefined) sourceSettings = input.settings ?? { ffmpeg: { crf: 23 } }; reply({ settings: sourceSettings, source: { unsupportedSettings: input.settings === undefined ? ['oauth'] : [] } }); return; }
   if (endpoint === 'logout') { signedIn = false; reply({ signedOut: true }); return; }
   reply({ code: 'fixture_endpoint_not_implemented' }, 400);
 });
@@ -65,6 +70,9 @@ let base;
     await page.getByLabel('Password', { exact: true }).fill('fixture administrator password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+    await page.getByText('Intel GPU', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('link', { name: 'Port 2290', exact: true }).getAttribute('href'), 'http://127.0.0.1:2290');
+    assert(await page.getByText('Family <b>archive</b>', { exact: true }).isVisible(), 'Other library names are escaped');
     for (const name of ['Library setup', 'Services', 'Storage', 'Database backups', 'Updates', 'Activity', 'Settings']) {
       await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
       await page.getByRole('heading', { name, exact: true }).waitFor();
@@ -81,6 +89,17 @@ let base;
     assert.match(await page.locator('.log').textContent(), /sanitized log/);
     assert.equal(await page.evaluate(() => window.leak), undefined);
     await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Container settings', exact: true }).click();
+    assert.match(await page.getByLabel('Settings (JSON)').inputValue(), /America\/Edmonton/);
+    await page.getByLabel('Settings (JSON)').fill('[1]');
+    await page.getByRole('button', { name: 'Apply settings', exact: true }).click();
+    await page.getByText('Enter a JSON object', { exact: true }).waitFor();
+    assert(!calls.some(c => c.endpoint === 'container-settings' && c.input));
+    await page.getByLabel('Settings (JSON)').fill('{"database":{"memory":"2g"}}');
+    await page.getByRole('button', { name: 'Apply settings', exact: true }).click();
+    await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
+    const saved = calls.find(c => c.endpoint === 'container-settings' && c.input).input;
+    assert.deepEqual(saved.services, { database: { memory: '2g' } }); assert.match(saved.key, /^[a-f0-9-]{36}$/);
     await page.getByRole('button', { name: 'Database backups', exact: true }).click();
     await page.getByRole('button', { name: 'Unlock with recovery key', exact: true }).click();
     await page.getByLabel('Recovery key', { exact: true }).fill('fixture recovery key');
@@ -99,9 +118,21 @@ let base;
     await page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await page.getByRole('navigation').getByRole('button', { name: 'Library setup', exact: true }).click();
+    await page.getByRole('button', { name: 'Import settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit settings', exact: true }).click();
+    await page.getByText(/these settings as they are: oauth/).waitFor();
+    await page.getByLabel('Server settings (JSON)').fill('{"ffmpeg":{"crf":30}}');
+    await page.getByRole('button', { name: 'Save for this import', exact: true }).click();
+    await page.getByText('Settings saved for this import.', { exact: true }).waitFor();
+    assert.deepEqual(sourceSettings, { ffmpeg: { crf: 30 } });
+    await page.getByRole('button', { name: 'Use Immich settings', exact: true }).click();
+    await page.getByText('Using the settings from your Immich installation.', { exact: true }).waitFor();
+    assert.equal(calls.filter(c => c.endpoint === 'source-settings').at(-1).input.settings, null);
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Create a new library', exact: true }).click();
+    assert.equal(await page.getByLabel('Library web port', { exact: true }).inputValue(), '2291');
+    assert.equal(await page.getByLabel('Machine learning', { exact: true }).inputValue(), 'true', 'A detected GPU turns machine learning on by default');
     await page.getByLabel('Library web port', { exact: true }).fill('4567');
-    await page.getByLabel('Machine learning', { exact: true }).selectOption('true');
     await page.getByRole('button', { name: 'Review installation', exact: true }).click();
     const details = await page.locator('.review-json').textContent();
     assert(details.includes('/volume1/photos') && details.includes('4567') && details.includes('"ml": true'));
@@ -136,12 +167,12 @@ let base;
     assert.deepEqual(calls.find(c => c.endpoint === 'dsm-setup').input, { name: 'Fixture owner', password: 'fixture administrator password' });
     assert.equal(calls.find(c => c.endpoint === 'dsm-setup').dsmToken, 'fixture-dsm-csrf');
     assert(calls.filter(c => c.endpoint !== 'dsm-setup').every(c => c.dsmToken === undefined), 'DSM tokens must never reach Manager');
-    assert(!calls.some(c => c.endpoint === 'claim'), 'The browser must never submit bootstrap proof to Manager');
+    assert(!calls.some(c => c.endpoint === 'claim'), 'The browser must claim only through the DSM administrator helper');
     unavailable = true;
     await page.reload();
     await page.getByText('Manager unavailable: fixture offline', { exact: true }).waitFor();
     assert.equal(await page.locator('#connection').textContent(), 'Manager unavailable');
     assert.deepEqual(errors, []);
-    console.log('PASS: native UI authentication, all views, escaped API values, actual service commands, log, backup unlock, restore review gate, operation identity, responsive layout and sign out.');
+    console.log('PASS: native UI authentication, all views, escaped API values, actual service commands, log, backup unlock, restore review gate, operation identity, container and import settings, processing, other libraries, responsive layout and sign out.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => server.close());

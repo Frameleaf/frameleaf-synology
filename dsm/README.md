@@ -50,16 +50,16 @@ First-time administrator setup uses `ui/setup.cgi` and DSM's native
 `authenticate.cgi` session check, followed by an `administrators` group check.
 The setup request includes DSM's native `X-SYNO-TOKEN` CSRF header; it is sent
 only to the DSM helper and never forwarded to Manager.
-The parser supports DSM's built-in jq 1.5 and keeps request credentials and the
-bootstrap proof on stdin, outside process arguments.
+The parser supports DSM's built-in jq 1.5 and keeps request credentials on
+stdin, outside process arguments.
 CI pins jq 1.5 for these checks; local checks can use the same version on PATH.
 It requires HTTPS, the exact DSM Origin, POST and a bounded JSON body. The helper
-runs as the package user and uses DSM's built-in curl/jq. The container writes
-the existing local bootstrap proof into a separately mounted, package-owned
-mode-0600 file; no additional container capabilities are required. The helper
-adds that proof internally and verifies Manager's upstream TLS before forwarding
-the new session cookie. DSM cookies and bootstrap proof never reach browser
-JavaScript. Users enter only their separate Manager name and password.
+runs as the package user and uses DSM's built-in curl/jq, and verifies Manager's
+upstream TLS before forwarding the new session cookie. Manager accepts an
+unclaimed administrator from any home-network address, and DSM's proxy is one,
+so the package's nginx route refuses `manager-api/claim`: this helper is the only
+way to claim Manager. DSM cookies never reach browser JavaScript. Users enter
+only their separate Manager name and password.
 
 Package Center and desktop icons use the white tile and existing colored
 Frameleaf mark in `ui/assets/frameleaf-app-icon.svg`, also used by the prototype.
