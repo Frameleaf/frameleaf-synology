@@ -55,10 +55,12 @@ stdin, outside process arguments.
 CI pins jq 1.5 for these checks; local checks can use the same version on PATH.
 It requires HTTPS, the exact DSM Origin, POST and a bounded JSON body. The helper
 runs as the package user and uses DSM's built-in curl/jq, and verifies Manager's
-upstream TLS before forwarding the new session cookie. Manager accepts an
-unclaimed administrator from any home-network address, and DSM's proxy is one,
-so the package's nginx route refuses `manager-api/claim`: this helper is the only
-way to claim Manager. DSM cookies never reach browser JavaScript. Users enter
+upstream TLS before forwarding the new session cookie. Manager creates its
+administrator only for a home-network browser, and every DSM request reaches it
+from its Docker bridge gateway, so the package tells Manager to trust that
+gateway alone for `X-Forwarded-For`; this helper and the nginx route both send
+the address DSM saw. The nginx route still refuses `manager-api/claim`: this
+helper is the only way to claim Manager. DSM cookies never reach browser JavaScript. Users enter
 only their separate Manager name and password.
 
 Package Center and desktop icons use the white tile and existing colored

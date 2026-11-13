@@ -39,6 +39,11 @@ if (!valid || expiring()) {
   fs.renameSync(file('tls.crt.tmp'), file('tls.crt'));
   fs.unlinkSync(file('tls.csr.tmp'));
 }
+// Manager's port is published on the NAS loopback only, so its bridge gateway is DSM's nginx or setup.cgi.
+// Both send the real client address; trusting only that gateway keeps first-run setup to the home network.
+const route = fs.readFileSync('/proc/net/route', 'utf8').split('\n').slice(1).map(line => line.trim().split(/\s+/))
+  .find(fields => fields[1] === '00000000' && /^[0-9A-Fa-f]{8}$/.test(fields[2] ?? ''));
+if (route) process.env.MANAGER_TRUSTED_PROXIES = Buffer.from(route[2], 'hex').reverse().join('.');
 // Manager remains a separate executable; its normal shutdown preserves durable recovery.
 const manager = spawn('node', ['/app/manager/build/main.js'], { stdio: 'inherit' });
 let stopping = false;

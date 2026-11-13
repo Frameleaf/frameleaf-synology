@@ -11,9 +11,9 @@ const name = `synology-manager-test-${process.pid}`;
 const image = process.env.MANAGER_TEST_IMAGE || 'frameleaf-manager:test';
 const origin = 'https://127.0.0.1:19444';
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-const request = (endpoint, body, requestOrigin = origin) => new Promise((resolve, reject) => {
+const request = (endpoint, body, requestOrigin = origin, forwarded) => new Promise((resolve, reject) => {
   const req = https.request(`${origin}/manager-api/${endpoint}`, { rejectUnauthorized: false,
-    method: body ? 'POST' : 'GET', headers: { Origin: requestOrigin, 'Content-Type': 'application/json' } }, response => {
+    method: body ? 'POST' : 'GET', headers: { Origin: requestOrigin, 'Content-Type': 'application/json', ...(forwarded && { 'X-Forwarded-For': forwarded }) } }, response => {
     let text = ''; response.on('data', chunk => text += chunk);
     response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: JSON.parse(text) }));
   }); req.on('error', reject); req.end(body ? JSON.stringify(body) : undefined);
@@ -77,7 +77,10 @@ let server, browser;
   const password = 'disposable fixture administrator password';
   // Manager no longer takes a bootstrap proof; DSM's nginx keeps the claim path to setup.cgi.
   assert.equal((await request('claim', { name: 'Fixture owner', password, proof: 'a'.repeat(64) })).status, 400);
-  assert.equal((await request('claim', { name: 'Fixture owner', password })).status, 201);
+  // Manager trusts only the bridge gateway (DSM's nginx and setup.cgi) for the browser's address.
+  assert.equal((await request('claim', { name: 'Fixture owner', password })).body.code, 'claim_proxied_address_unverified');
+  assert.equal((await request('claim', { name: 'Fixture owner', password }, origin, '203.0.113.9')).body.code, 'claim_lan_only');
+  assert.equal((await request('claim', { name: 'Fixture owner', password }, origin, '192.168.1.20')).status, 201);
   assert.equal((await request('login', { password }, dsmOrigin)).status, 403);
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width: 1200, height: 900 } });
