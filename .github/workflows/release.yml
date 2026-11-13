@@ -64,6 +64,9 @@ jobs:
           for kind in dev env; do
             curl --fail --location --retry 3 "https://global.synologydownload.com/download/ToolChain/toolkit/7.2/avoton/ds.avoton-7.2.$kind.txz" -o "$RUNNER_TEMP/toolkit/ds.avoton-7.2.$kind.txz"
           done
+      # The toolkit image needs more room than a hosted runner has free; the October build ran out of disk here.
+      - name: Free runner disk space for the DSM toolkit
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - name: Build native UI with the genuine checksum-pinned DSM toolkit
         run: bash packaging/build-sdk.sh "$RUNNER_TEMP/toolkit" "$DSM_SDK_UI"
       - run: npx playwright install --with-deps chromium
