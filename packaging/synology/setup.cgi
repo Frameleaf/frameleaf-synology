@@ -24,11 +24,14 @@ body=$(head -c "$CONTENT_LENGTH" | jq -sec '
   then .[0] else error("invalid_body") end' 2>/dev/null) || fail '400 Bad Request' invalid_body
 host=$(sed -n 's/^HOSTNAME=//p' "$package/project/.env")
 port=$(sed -n 's/^MANAGER_PORT=//p' "$package/project/.env")
+# Manager creates its administrator only for a home-network address; pass DSM's view of the browser.
+case "${REMOTE_ADDR:-}" in ''|*[!0-9A-Fa-f.:]*) fail '403 Forbidden' dsm_client_address_required ;; esac
+client=$REMOTE_ADDR
 temp=$(mktemp -d) || fail '503 Service Unavailable' manager_unavailable
 trap 'rm -rf "$temp"' EXIT HUP INT TERM
 status=$(printf '%s' "$body" | curl --silent --max-time 20 --noproxy '*' \
   --cacert "$package/project/ca.crt" --connect-to "$host:$port:127.0.0.1:$port" \
-  --header "Host: ${origin#https://}" --header "Origin: $origin" --header 'Content-Type: application/json' \
+  --header "Host: ${origin#https://}" --header "Origin: $origin" --header "X-Forwarded-For: $client" --header 'Content-Type: application/json' \
   --data-binary @- --dump-header "$temp/headers" --output "$temp/body" --write-out '%{http_code}' \
   "https://$host:$port/manager-api/claim" 2>/dev/null) || fail '503 Service Unavailable' manager_unavailable
 printf 'Status: %s Manager response\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n' "$status"

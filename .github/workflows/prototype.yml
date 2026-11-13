@@ -7,7 +7,7 @@ permissions:
 jobs:
   prototype:
     if: github.repository == 'Frameleaf/frameleaf-synology'
-    runs-on: namespace-profile-fl
+    runs-on: ubuntu-24.04
     steps:
       - name: Require the private product repository
         env:
@@ -20,11 +20,6 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
-      # The cache action has no npm mode, so the npm cache directory goes in by path.
-      - uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
-        with:
-          cache: playwright
-          path: /home/runner/.npm
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
       - name: Use DSM-compatible jq 1.5 for setup checks
@@ -39,7 +34,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: Frameleaf/frameleaf-app
-          ref: ea14758218f208fd7285373e021a8b58f44cf88a
+          ref: 14571015a141eb4d1a6d2557180eb5a9e0e192cf
           path: frameleaf-app
           persist-credentials: false
       - name: Install the pinned Manager verifier dependencies

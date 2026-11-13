@@ -70,7 +70,10 @@ test('authenticated release packaging, negative trust cases, and Synology worker
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'frameleaf-nas-'));
   const tag = 'frameleaf-v3.1.0-1';
   const sha = 'a'.repeat(40);
-  const database = 'ghcr.io/frameleaf/frameleaf-postgres:19beta4-pgvector0.8.7';
+  // Follow whichever production PostgreSQL image the app checkout pins, so a database release doesn't fail this fixture.
+  const database = /image: (ghcr\.io\/frameleaf\/frameleaf-postgres:[\w.-]+)@sha256:/
+    .exec(fs.readFileSync(path.join(appSource, 'docker', 'docker-compose.yml'), 'utf8'))?.[1];
+  assert(database, 'docker-compose.yml must pin a production PostgreSQL image');
   const bundle = path.join(root, 'bundle');
   const output = path.join(root, 'output');
   const sourceRoot = path.join(root, 'source');
@@ -210,7 +213,7 @@ test('authenticated release packaging, negative trust cases, and Synology worker
     assert(read('unraid/templates/frameleaf-ml.xml').includes('<Repository>ghcr.io/frameleaf/frameleaf-machine-learning:latest</Repository>'));
     const values = read('truenas/ix-dev/community/frameleaf/ix_values.yaml');
     assert(values.includes('repository: "ghcr.io/frameleaf/frameleaf-postgres"'));
-    assert(values.includes(`19beta4-pgvector0.8.7@${digest(8)}`));
+    assert(values.includes(`${database.split(":")[1]}@${digest(8)}`));
     assert(!values.includes('immich-app'));
     if (process.env.TRUENAS_LIBRARY) {
       const rendered = execFileSync('python3', [

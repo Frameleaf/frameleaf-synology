@@ -142,6 +142,10 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.equal(fs.statSync(path.join(payload, 'project/ca.key')).mode & 0o777, 0o600);
   assert(!fs.existsSync(path.join(payload, 'project/setup-proof')));
   assert(proxy.includes('if ($uri ~* "^/frameleaf-manager/manager-api/claim/*$") { return 403; }'), 'Only setup.cgi may claim Manager');
+  assert(proxy.includes('proxy_set_header X-Forwarded-For $remote_addr;'), 'Manager must see the browser address DSM saw, never one the browser supplied');
+  const published = fs.readFileSync(path.join(payload, 'project/compose.yaml'), 'utf8');
+  assert(published.includes('MANAGER_BIND_ADDRESS: 0.0.0.0') && /ports: \['127\.0\.0\.1:\$\{MANAGER_PORT\}:9443'\]/.test(published),
+    'The installed library is published on the home network while Manager stays on the NAS loopback');
   console.log('Docker Compose version:', execFileSync('docker', ['compose', 'version', '--short'], { encoding: 'utf8' }).trim());
   const declared = JSON.parse(execFileSync('docker', ['compose', '-f', path.join(payload, 'project/compose.yaml'), 'config', '--no-interpolate', '--format', 'json'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));

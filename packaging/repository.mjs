@@ -31,7 +31,7 @@ export async function createRepositoryHandler({directory = fileURLToPath(new URL
     thumbnail: [], snapshot: [], qinst: false, qupgrade: false, qstart: false,
     startable: 'yes', deppkgs: 'ContainerManager>=1432', conflictpkgs: null,
     maintainer: 'Frameleaf', maintainer_url: 'https://frameleaf.app/docs/nas/synology/',
-    changelog: 'Native DSM Manager package with reproducible SDK assets and authenticated Manager 0.1.1.',
+    changelog: 'Native DSM Manager package with reproducible SDK assets and the latest authenticated Manager.',
   };
   return async function servePackages(req, res) {
     const url = new URL(req.url, 'http://localhost');

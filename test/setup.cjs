@@ -32,7 +32,7 @@ let server;
   const invoke = (overrides = {}, body = input) => new Promise((resolve, reject) => {
     const child = spawn('sh', [path.join(directory, 'webman/3rdparty/FrameleafManager/setup.cgi')], { env: { ...process.env,
       PATH: path.join(directory, 'bin') + path.delimiter + process.env.PATH, NO_PROXY: '*',
-      REQUEST_METHOD: 'POST', REQUEST_SCHEME: 'https', CONTENT_TYPE: 'application/json',
+      REQUEST_METHOD: 'POST', REQUEST_SCHEME: 'https', REMOTE_ADDR: '192.168.1.20', CONTENT_TYPE: 'application/json',
       CONTENT_LENGTH: String(Buffer.byteLength(body)), HTTP_ORIGIN: 'https://nas.example:5001',
       HTTP_COOKIE: 'fixture-session=admin', HTTP_X_SYNO_TOKEN: 'fixture-dsm-csrf', ...overrides } });
     let output = '', error = '';
@@ -41,7 +41,7 @@ let server;
     child.stdin.on('error', () => {}); child.stdin.end(body);
   });
   for (const change of [{ HTTP_X_SYNO_TOKEN: '' }, { HTTP_X_SYNO_TOKEN: 'expired-token' }, { HTTP_COOKIE: '' }, { HTTP_COOKIE: 'fixture-session=expired' }, { HTTP_COOKIE: 'fixture-session=member' },
-    { HTTP_ORIGIN: 'https://attacker.example' }, { HTTP_ORIGIN: '' }, { REQUEST_SCHEME: 'http' },
+    { HTTP_ORIGIN: 'https://attacker.example' }, { HTTP_ORIGIN: '' }, { REQUEST_SCHEME: 'http' }, { REMOTE_ADDR: '' }, { REMOTE_ADDR: '192.168.1.20, 10.0.0.1' },
     { REQUEST_METHOD: 'GET' }, { CONTENT_TYPE: 'text/plain' }, { CONTENT_LENGTH: '999999' }]) {
     assert.match(await invoke(change), /^Status: (400|403|405|413|415) /);
     assert.equal(calls.length, 0, 'Refused requests must never reach Manager');
@@ -60,6 +60,7 @@ let server;
   assert.equal(calls[0].url, '/manager-api/claim');
   assert.equal(calls[0].headers.host, 'nas.example:5001');
   assert.equal(calls[0].headers.origin, 'https://nas.example:5001');
+  assert.equal(calls[0].headers['x-forwarded-for'], '192.168.1.20', 'Manager needs the browser address DSM saw to keep setup on the home network');
   assert.equal(calls[0].headers.cookie, undefined, 'DSM cookies must stay in the DSM authentication helper');
   assert.equal(calls[0].headers['x-syno-token'], undefined, 'DSM CSRF tokens must stay in the DSM authentication helper');
   server.close();

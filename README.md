@@ -80,9 +80,9 @@ labels its synthetic release/SDK fixtures; they are not production receipts.
 
 Private CI runs the Manager runtime and SPK lifecycle checks after the existing
 prototype, native component, UI and setup checks. Release contracts and YAML
-dependencies come from app commit `60a79d6ee689d0e9584619195fb60503163458c6`;
-the disposable DSM image extends the authenticated Manager 0.1.1 release at the
-digest pinned in `test/Dockerfile.dsm`. These are
+dependencies come from the app commit pinned in `.github/workflows/prototype.yml`
+(Manager 1.2.20); the disposable DSM image extends the published
+`frameleaf-manager:latest` image named in `test/Dockerfile.dsm`. These are
 separate source and runtime inputs; the contract checkout does not build the
 Manager runtime. SPK trust responses and default SDK output remain synthetic
 fixtures. CI does not compile the vendor SDK or establish physical DSM acceptance.
