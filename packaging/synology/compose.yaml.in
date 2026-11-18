@@ -9,7 +9,9 @@ services:
       app.frameleaf.manager.role: controller
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE, FOWNER] # Access and secure DSM state folders without changing their host owner.
+    # Access and secure DSM state folders without changing their host owner. CHOWN only lets Server Backup put a
+    # restored file's owner back; Manager changes no other owner.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     ports: ['127.0.0.1:${MANAGER_PORT}:9443']
     environment:
       MANAGER_ORIGIN: ${MANAGER_ORIGIN}
@@ -21,6 +23,8 @@ services:
       MANAGER_DATABASE_ROOTS: ${DATABASES}
       MANAGER_APPDATA_ROOT: ${DATABASES}
       MANAGER_BACKUP_ROOT: ${BACKUPS}
+      # Every /volumeN, mapped below by preinst at its own path: where Server Backup can protect folders.
+      MANAGER_FOLDER_ROOT: ${FOLDER_ROOTS}
     volumes:
       - type: bind
         source: /var/run/docker.sock

@@ -67,6 +67,17 @@ manager_origin=$dsm_origin
   printf 'HOSTNAME=%s\nDSM_PORT=%s\nMANAGER_PORT=%s\n' "$wizard_hostname" "$wizard_dsm_port" "$wizard_manager_port"
 } > "$stage/project/retained.env"
 cat "$stage/project/retained.env" > "$stage/project/.env"
+# Server Backup protects folders anywhere on the NAS, so every volume is mapped into Manager at its own path.
+# Worked out at each install and upgrade: a volume added later is picked up by the next update.
+folder_roots=
+for volume in /volume[0-9]*; do
+  [ -d "$volume" ] && [ "$(readlink -f "$volume")" = "$volume" ] || continue
+  case "$volume" in *[!A-Za-z0-9/]*) continue ;; esac
+  folder_roots="$folder_roots${folder_roots:+:}$volume"
+  printf '      - type: bind\n        source: %s\n        target: %s\n        bind: {create_host_path: false}\n' "$volume" "$volume" >> "$stage/project/compose.yaml"
+done
+[ -n "$folder_roots" ] || { echo 'No /volumeN storage volume was found.' >&2; exit 1; }
+printf 'FOLDER_ROOTS=%s\n' "$folder_roots" >> "$stage/project/.env"
 # DSM does not populate SYNOPKG_PKGDEST during preinst; its package target link is stable.
 printf 'MANAGER_ORIGIN=%s\nDSM_ORIGIN=%s\nUI_HOST=/var/packages/FrameleafManager/target/manager-ui\nTLS_HOST=/var/packages/FrameleafManager/target/project\n' "$manager_origin" "$dsm_origin" >> "$stage/project/.env"
 printf '{"managerOrigin":"%s","dsmOrigin":"%s"}\n' "$manager_origin" "$dsm_origin" > "$stage/ui/connect.json"
