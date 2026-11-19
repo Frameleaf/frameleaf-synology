@@ -57,6 +57,7 @@ const image = process.env.MANAGER_TEST_IMAGE || 'frameleaf-manager:test';
   assert(fs.existsSync(path.join(payload, 'project/runtime.cjs')), 'SPK must include automatic local TLS maintenance');
   assert(compose.includes(manifest.image) && compose.includes('MANAGER_FRAME_ORIGIN') && compose.includes('read_only: true'));
   assert(!compose.includes('frameleaf-server') && !compose.includes('latest'));
+  assert(compose.includes('cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]') && compose.includes('MANAGER_FOLDER_ROOT: ${FOLDER_ROOTS}'));
   assert.equal(fs.readFileSync(path.join(payload, 'manager-ui/app.js'), 'utf8'), fs.readFileSync(path.join(__dirname, '../ui/app.js'), 'utf8'));
   assert(fs.statSync(path.join(unpack, 'scripts/preinst')).mode & 0o111);
   for (const folder of ['manager-state', 'media', 'databases', 'backups']) fs.mkdirSync(path.join(directory, folder));
@@ -87,6 +88,9 @@ openssl req -new -newkey rsa:2048 -nodes -keyout /volume1/fixture-server.key -ou
 openssl x509 -req -in /volume1/fixture-server.csr -CA /volume1/unpack/payload/project/ca.crt -CAkey /volume1/unpack/payload/project/ca.key -set_serial 2 -days 1 -copy_extensions copy -out /volume1/fixture-server.crt 2>/dev/null
 openssl verify -CAfile /volume1/unpack/payload/project/ca.crt -verify_hostname nas.example -purpose sslserver /volume1/fixture-server.crt >/dev/null
 grep -qx 'UI_HOST=/var/packages/FrameleafManager/target/manager-ui' /volume1/unpack/payload/project/.env
+# Every volume is mapped into Manager at its own path and named as its folder roots, for Server Backup.
+grep -qx 'FOLDER_ROOTS=/volume1' /volume1/unpack/payload/project/.env
+test "$(grep -c '        target: /volume1$' /volume1/unpack/payload/project/compose.yaml)" = 1
 test ! -e /volume1/@appdata/FrameleafManager/manager.env
 test ! -e /volume1/@appdata/FrameleafManager/ca.key
 export SYNOPKG_PKGDEST=/volume1/unpack/payload
@@ -153,6 +157,10 @@ cat /volume1/unpack/payload/ui/connect.json`;
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   assert.equal(model.services.manager.user, '0:0', 'DSM must preserve the Manager controller identity instead of substituting the package user');
   assert.equal(model.services.manager.environment.MANAGER_ORIGIN, 'https://nas.example:5001');
+  // Server Backup: every volume reaches Manager at its own path, and a restore can put owners back.
+  assert.equal(model.services.manager.environment.MANAGER_FOLDER_ROOT, '/volume1');
+  assert(model.services.manager.volumes.some(v => v.type === 'bind' && v.source === '/volume1' && v.target === '/volume1'));
+  assert(model.services.manager.cap_add.includes('CHOWN'));
   assert.equal(model.services.manager.ports[0].host_ip, '127.0.0.1');
   assert.deepEqual(model.services.manager.entrypoint.slice(0, 2), ['/bin/sh', '-c']);
   assert(model.services.manager.entrypoint[2].includes('flock --nonblock --no-fork') && model.services.manager.entrypoint[2].includes('node /run/frameleaf-runtime.cjs'));
