@@ -1,14 +1,12 @@
 # Frameleaf Synology product rules
 
-- This repository, `Frameleaf/frameleaf-synology`, must remain **private**. Verify
-  GitHub reports `isPrivate: true` before any push, release, or CI publication.
+- This repository, `Frameleaf/frameleaf-synology`, is **public** (owner decision
+  2026-12-07, FL-1982), so its release workflow runs on GitHub Actions.
 - The approved interactive prototype, original native DSM UI, DSM integration,
   Synology package source, SPK builders, tests, and **all DSM/Synology package
   releases** belong here. Build and publish them only from this repository.
-- Treat the original native Synology application as Frameleaf's commercial
-  product. Do not publish its source or artifacts to public repositories,
-  including `Frameleaf/frameleaf-app`, public previews, or public CI artifacts.
-  A separate explicit user instruction is required to change this boundary.
+- Keep the native Synology application's source here; do not copy it into
+  `Frameleaf/frameleaf-app`.
 - Unraid and TrueNAS packaging remains in `Frameleaf/frameleaf-app`. Frameleaf
   Manager and the photo server are separate dependencies consumed through their
   versioned, authenticated releases; do not copy their backend or inherited

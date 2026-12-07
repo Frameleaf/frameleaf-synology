@@ -11,7 +11,7 @@ on:
         type: string
         required: true
       publish:
-        description: Publish the qualified SPK to a private GitHub release
+        description: Publish the qualified SPK to a GitHub release
         type: boolean
         default: false
 permissions:
@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.repository == 'Frameleaf/frameleaf-synology' && github.event.repository.private && github.ref == 'refs/heads/main'
+    if: github.repository == 'Frameleaf/frameleaf-synology' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -55,7 +55,6 @@ jobs:
           [[ "$MANAGER_TAG" =~ ^manager-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           base_version=$(node -p 'require("./package.json").version')
           [[ "$PACKAGE_VERSION" == "$base_version-"* && "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*$ ]]
-          test "$(gh api repos/Frameleaf/frameleaf-synology --jq .private)" = true
           mkdir -p "$RUNNER_TEMP/toolkit" "$RUNNER_TEMP/package"
           gh release download "$MANAGER_TAG" --repo Frameleaf/frameleaf-app --pattern manager-manifest.json --dir "$RUNNER_TEMP/package"
           node -e 'const a=require("node:assert/strict");a.equal(require(process.argv[1]).tag,process.env.MANAGER_TAG)' "$RUNNER_TEMP/package/manager-manifest.json"
@@ -110,13 +109,13 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PACKAGE_VERSION: ${{ inputs.version }}
     steps:
-      - name: Require the private product repository
-        run: test "$(gh api repos/Frameleaf/frameleaf-synology --jq .private)" = true
+      - name: Require the product repository
+        run: test "$(gh api repos/Frameleaf/frameleaf-synology --jq .full_name)" = Frameleaf/frameleaf-synology
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: private-native-dsm-package
           path: ${{ runner.temp }}/package
-      - name: Publish only the exact qualified SPK to the private repository
+      - name: Publish only the exact qualified SPK to this repository
         env:
           SOURCE_SHA: ${{ github.sha }}
         run: |
