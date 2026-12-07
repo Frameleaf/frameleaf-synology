@@ -8,8 +8,7 @@ monotonically increasing DSM build revision, for example `0.1.0-16` after
 
 ## Build and publish
 
-1. Merge reviewed source and tests into private `main`. Confirm
-   `gh repo view Frameleaf/frameleaf-synology --json isPrivate` returns true.
+1. Merge reviewed source and tests into `main`.
 2. Publish the separately authenticated Manager component from
    `Frameleaf/frameleaf-app`. Use its exact `manager-vX.Y.Z` tag.
 3. Run **Native DSM package** on private `main`, supply the Manager tag and a

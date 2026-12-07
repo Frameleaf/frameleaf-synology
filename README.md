@@ -28,9 +28,7 @@ npm test
 ## Product and distribution boundary
 
 **All DSM/Synology source, SPK builds and package releases originate from this
-private repository.** See [AGENTS.md](AGENTS.md) for the standing rule. GitHub
-releases and CI artifacts must remain private until explicitly authorized
-commercial distribution is configured. Unraid and TrueNAS stay in
+repository**, which is public since 2026-12-07. See [AGENTS.md](AGENTS.md). Unraid and TrueNAS stay in
 `Frameleaf/frameleaf-app`.
 
 Frameleaf Manager and the photo server remain separately distributed components.
