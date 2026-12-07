@@ -6,14 +6,14 @@ permissions:
   contents: read
 jobs:
   prototype:
-    if: github.repository == 'frameleaf-internal/frameleaf-synology'
+    if: github.repository == 'Frameleaf/frameleaf-synology'
     runs-on: ubuntu-24.04
     steps:
       - name: Require the private product repository
         env:
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
           REPOSITORY: ${{ github.repository }}
-        run: test "$REPOSITORY_PRIVATE" = true && test "$REPOSITORY" = frameleaf-internal/frameleaf-synology
+        run: test "$REPOSITORY_PRIVATE" = true && test "$REPOSITORY" = Frameleaf/frameleaf-synology
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
