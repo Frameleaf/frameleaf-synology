@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { buildSpk } = require('./build-spk.cjs');
-const REPOSITORY = 'Frameleaf/frameleaf-synology';
+const REPOSITORY = 'frameleaf-internal/frameleaf-synology';
 
 function assertPrivateRepository(repository) {
   assert.equal(repository.full_name, REPOSITORY);
