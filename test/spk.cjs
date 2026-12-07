@@ -158,8 +158,11 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.equal(model.services.manager.user, '0:0', 'DSM must preserve the Manager controller identity instead of substituting the package user');
   assert.equal(model.services.manager.environment.MANAGER_ORIGIN, 'https://nas.example:5001');
   // Server Backup: every volume reaches Manager at its own path, and a restore can put owners back.
-  assert.equal(model.services.manager.environment.MANAGER_FOLDER_ROOT, '/volume1');
-  assert(model.services.manager.volumes.some(v => v.type === 'bind' && v.source === '/volume1' && v.target === '/volume1'));
+  // The upgrade above added /volume2, so the upgraded package maps both volumes.
+  assert.equal(model.services.manager.environment.MANAGER_FOLDER_ROOT, '/volume1:/volume2');
+  for (const volume of ['/volume1', '/volume2']) {
+    assert(model.services.manager.volumes.some(v => v.type === 'bind' && v.source === volume && v.target === volume), volume);
+  }
   assert(model.services.manager.cap_add.includes('CHOWN'));
   assert.equal(model.services.manager.ports[0].host_ip, '127.0.0.1');
   assert.deepEqual(model.services.manager.entrypoint.slice(0, 2), ['/bin/sh', '-c']);
