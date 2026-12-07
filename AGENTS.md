@@ -1,6 +1,6 @@
 # Frameleaf Synology product rules
 
-- This repository, `Frameleaf/frameleaf-synology`, must remain **private**. Verify
+- This repository, `frameleaf-internal/frameleaf-synology`, must remain **private**. Verify
   GitHub reports `isPrivate: true` before any push, release, or CI publication.
 - The approved interactive prototype, original native DSM UI, DSM integration,
   Synology package source, SPK builders, tests, and **all DSM/Synology package
