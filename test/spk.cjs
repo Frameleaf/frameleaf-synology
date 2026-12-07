@@ -181,7 +181,7 @@ cat /volume1/unpack/payload/ui/connect.json`;
     assert.equal(input.read_only, true);
     assert.equal(rendered.read_only, true);
   }
-  assert.deepEqual(model.services.manager.cap_add, ['DAC_OVERRIDE', 'FOWNER'], 'DSM state folders need access and private-mode changes without changing their host owner');
+  assert.deepEqual(model.services.manager.cap_add, ['CHOWN', 'DAC_OVERRIDE', 'FOWNER'], 'DSM state folders need access and private-mode changes; CHOWN lets a Server Backup restore put owners back (FL-1697)');
   assert.deepEqual(model.services.manager.cap_drop, ['ALL']);
   assert.deepEqual(model.services.manager.security_opt, ['no-new-privileges:true']);
   // macOS has no DSM systemd; only that external interface is a fixture.
