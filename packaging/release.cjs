@@ -31,7 +31,7 @@ async function release(manifestFile, sdkUi, version) {
   assert.equal(git('status', '--porcelain'), '');
   assertProductRepository(JSON.parse(gh('api', `repos/${REPOSITORY}`)));
   const notes = path.join(output, 'release-notes.md');
-  fs.writeFileSync(notes, `Frameleaf's original native Synology DSM application ${version}.\nSource: ${sha}.\nConsumes separately authenticated Frameleaf Manager; original media and database locations are preserved.\n`);
+  fs.writeFileSync(notes, `Frameleaf Manager for Synology ${version}.\n\nInstall via DSM Package Center -> Manual Install. Original photo folders and databases are preserved.\n\n- Installation guide: https://frameleaf.app/docs/nas/synology/\n- Help & support: https://frameleaf.app/help/\n`);
   gh('release', 'create', `synology-v${version}`, spk, sums, '--repo', REPOSITORY, '--target', sha,
     '--title', `Frameleaf for Synology ${version}`, '--notes-file', notes, '--latest');
   console.log(`Published Synology release synology-v${version}`);
