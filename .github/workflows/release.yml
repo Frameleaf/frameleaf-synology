@@ -126,7 +126,7 @@ jobs:
           cd "$RUNNER_TEMP/package"
           sha256sum -c SHA256SUMS
           test "$(cat sdk/source-commit)" = "$SOURCE_SHA"
-          printf 'Native Frameleaf DSM package %s, built with the official DSM 7.2 toolkit from %s.\nPhysical DSM qualification and Package Center approval are separate.\n' "$PACKAGE_VERSION" "$SOURCE_SHA" > release-notes.md
+          printf 'Frameleaf Manager for Synology %s.\n\nInstall via DSM Package Center -> Manual Install. Original photo folders and databases are preserved.\n\n- Installation guide: https://frameleaf.app/docs/nas/synology/\n- Help & support: https://frameleaf.app/help/\n' "$PACKAGE_VERSION" > release-notes.md
           sha256sum ./*.spk manager-manifest.json > SHA256SUMS
           gh release create "synology-v$PACKAGE_VERSION" ./*.spk SHA256SUMS manager-manifest.json \
             --repo Frameleaf/frameleaf-synology --target "$SOURCE_SHA" --title "Frameleaf for Synology $PACKAGE_VERSION" --notes-file release-notes.md --latest
