@@ -97,10 +97,11 @@ cat "$stage/project/retained.env" > "$stage/project/.env"
 # Worked out at each install and upgrade: a volume added later is picked up by the next update.
 folder_roots=
 for volume in /volume[0-9]*; do
-  [ -d "$volume" ] && [ "$(readlink -f "$volume")" = "$volume" ] || continue
-  case "$volume" in *[!A-Za-z0-9/]*) continue ;; esac
+  [ -d "$volume" ] && [ ! -L "$volume" ] && [ "$(readlink -f "$volume")" = "$volume" ] || continue
+  case "${volume#/volume}" in ''|*[!0-9]*) continue ;; esac
   folder_roots="$folder_roots${folder_roots:+:}$volume"
-  printf '      - type: bind\n        source: %s\n        target: %s\n        bind: {create_host_path: false}\n' "$volume" "$volume" >> "$stage/project/compose.yaml"
+  grep -Fxq "        target: $volume" "$stage/project/compose.yaml" ||
+    printf '      - type: bind\n        source: %s\n        target: %s\n        bind: {create_host_path: false}\n' "$volume" "$volume" >> "$stage/project/compose.yaml"
 done
 [ -n "$folder_roots" ] || { echo 'No /volumeN storage volume was found.' >&2; exit 1; }
 printf 'FOLDER_ROOTS=%s\n' "$folder_roots" >> "$stage/project/.env"
@@ -144,6 +145,10 @@ location ^~ /frameleaf-manager/ {
     if (\$uri ~* "^/frameleaf-manager/manager-api/claim/*\$") { return 403; }
     set \$frameleaf_manager_cookie "";
     if (\$http_cookie ~ "(?:^|;[ ]*)(__Host-frameleaf-manager=[0-9a-f]{64})(?:;|$)") { set \$frameleaf_manager_cookie \$1; }
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_read_timeout 300s;
+    proxy_send_timeout 300s;
     proxy_set_header Cookie \$frameleaf_manager_cookie;
     proxy_set_header Host \$http_host;
     proxy_set_header X-Forwarded-For \$remote_addr;
