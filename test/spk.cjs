@@ -127,6 +127,37 @@ chmod 700 /volume2/manager-state
 sed -i 's|STATE=/volume1/manager-state|STATE=/volume2/manager-state|' /volume1/@appdata/FrameleafManager/manager.env
 chown -R node:node /volume1/unpack/payload/project /volume1/unpack/payload/ui /volume1/@appdata/FrameleafManager
 SYNOPKG_PKG_STATUS=UPGRADE su -s /bin/sh node -c 'test ! -x /volume2/manager-state && sh /volume1/unpack/scripts/preinst'
+# DSM shared folders use mode 0000 + ACLs that deny traversal to the package user during install and upgrade.
+mkdir -p /volume2/docker/frameleaf/manager /volume2/docker/frameleaf/databases /volume2/docker/frameleaf/backups /volume2/photo-vault/frameleaf-internal /volume2/open-share/existing /tmp/acl-stage/project /tmp/acl-stage/ui /tmp/acl-appdata
+cp /volume1/unpack/payload/project/compose.yaml /tmp/acl-stage/project/compose.yaml
+cp /volume1/unpack/payload/ui/config /tmp/acl-stage/ui/config
+ln -s /volume2/open-share /volume2/share-link
+ln -s /volume2/open-share/existing /volume2/open-share/sub-link
+touch /volume2/not-a-dir
+chmod 755 /volume2 /volume2/open-share /volume2/open-share/existing
+chmod 000 /volume2/docker /volume2/photo-vault
+chown -R node:node /tmp/acl-stage /tmp/acl-appdata
+su -s /bin/sh node -c '
+  set -eu
+  test ! -x /volume2/docker && test ! -x /volume2/photo-vault
+  export SYNOPKG_PKGINST_TEMP_DIR=/tmp/acl-stage SYNOPKG_PKGVAR=/tmp/acl-appdata SYNOPKG_PKGDEST_VOL=/volume2
+  export wizard_state=/volume2/docker/frameleaf/manager wizard_media=/volume2/photo-vault/frameleaf-internal
+  export wizard_databases=/volume2/docker/frameleaf/databases wizard_backups=/volume2/docker/frameleaf/backups
+  export wizard_hostname=192.168.1.50 wizard_dsm_port=5001 wizard_manager_port=9443
+  sh /volume1/unpack/scripts/preinst
+  cp /tmp/acl-stage/project/retained.env /tmp/acl-appdata/manager.env
+  cp /tmp/acl-stage/project/ca.crt /tmp/acl-appdata/ca.crt
+  cp /tmp/acl-stage/project/ca.key /tmp/acl-appdata/ca.key
+  SYNOPKG_PKG_STATUS=UPGRADE sh /volume1/unpack/scripts/preinst
+  err=$(wizard_media=/volume2/missing-share/sub sh /volume1/unpack/scripts/preinst 2>&1 || true)
+  case "$err" in *"Media folder:"*) ;; *) echo "Expected Media folder diagnostic, got: $err" >&2; exit 1 ;; esac
+  if wizard_media=/volume2/missing-share/sub sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+  if wizard_media=/volume2/share-link/existing sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+  if wizard_media=/volume2/open-share/missing sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+  if wizard_media=/volume2/open-share/sub-link sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+  if wizard_media=/volume2/not-a-dir/sub sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+  if wizard_backups=/volume2/docker/frameleaf/manager/nested sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+'
 test "$tls_before" = "$(sha256sum /volume1/unpack/payload/project/ca.crt /volume1/unpack/payload/project/ca.key)"
 test "$legacy_before" = "$(sha256sum /volume1/@appdata/FrameleafManager/tls.crt /volume1/@appdata/FrameleafManager/tls.key)"
 test "$(stat -c %a /volume2/manager-state)" = 700
