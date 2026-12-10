@@ -142,7 +142,17 @@ ln -s /volume2/open-share/existing /volume2/open-share/sub-link
 touch /volume2/not-a-dir
 chmod 755 /volume2 /volume2/open-share /volume2/open-share/existing
 chmod 000 /volume2/docker /volume2/photo-vault
-chown -R node:node /tmp/acl-stage /tmp/acl-appdata
+mkdir -p /tmp/acl-bin
+cat > /tmp/acl-bin/ls <<'SHIM'
+#!/bin/sh
+if [ "$2" = /volume2/apparmor-denied ]; then
+  echo "ls: cannot access '/volume2/apparmor-denied': Permission denied" >&2
+  exit 2
+fi
+exec /bin/ls "$@"
+SHIM
+chmod 755 /tmp/acl-bin/ls
+chown -R node:node /tmp/acl-stage /tmp/acl-appdata /tmp/acl-bin
 su -s /bin/sh node -c '
   set -eu
   test ! -x /volume2/docker && test ! -x /volume2/photo-vault
@@ -156,7 +166,14 @@ su -s /bin/sh node -c '
   cp /tmp/acl-stage/project/ca.key /tmp/acl-appdata/ca.key
   SYNOPKG_PKG_STATUS=UPGRADE sh /volume1/unpack/scripts/preinst
   err=$(wizard_media=/volume2/missing-share/sub sh /volume1/unpack/scripts/preinst 2>&1 || true)
-  case "$err" in *"Media folder:"*) ;; *) echo "Expected Media folder diagnostic, got: $err" >&2; exit 1 ;; esac
+  case "$err" in *"Media folder:"*"does not exist"*) ;; *) echo "Expected Media folder missing diagnostic, got: $err" >&2; exit 1 ;; esac
+  err=$(wizard_state="" sh /volume1/unpack/scripts/preinst 2>&1 || true)
+  case "$err" in *"Manager state folder:"*"value is empty"*) ;; *) echo "Expected empty Manager state folder diagnostic, got: $err" >&2; exit 1 ;; esac
+  err=$(wizard_media=/volume2/share-link/existing sh /volume1/unpack/scripts/preinst 2>&1 || true)
+  case "$err" in *"Media folder:"*"symbolic link"*) ;; *) echo "Expected symlink diagnostic, got: $err" >&2; exit 1 ;; esac
+  err=$(wizard_media=/volume2/not-a-dir/sub sh /volume1/unpack/scripts/preinst 2>&1 || true)
+  case "$err" in *"Media folder:"*"not a directory"*) ;; *) echo "Expected non-directory diagnostic, got: $err" >&2; exit 1 ;; esac
+  PATH="/tmp/acl-bin:$PATH" wizard_media=/volume2/apparmor-denied/frameleaf sh /volume1/unpack/scripts/preinst
   if wizard_media=/volume2/missing-share/sub sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
   if wizard_media=/volume2/share-link/existing sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
   if wizard_media=/volume2/open-share/missing sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi

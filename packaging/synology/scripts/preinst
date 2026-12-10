@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 export LC_ALL=C
+export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 umask 077
 : "${SYNOPKG_PKGINST_TEMP_DIR:?Missing DSM installer staging directory}"
 stage=$SYNOPKG_PKGINST_TEMP_DIR
@@ -28,15 +29,33 @@ if [ "${SYNOPKG_PKG_STATUS:-INSTALL}" = UPGRADE ]; then
     case "$seen" in *"|$key|"*) ;; *) exit 1 ;; esac
   done
 fi
+folder_err=''
 directory() {
-  case "$1" in /volume[0-9]*/*) ;; *) return 1 ;; esac
-  case "$1" in *[!A-Za-z0-9_./-]*|*//*|*/|*/../*|*/..|*/./*|*/.) return 1 ;; esac
-  printf '%s\n' "$1" | awk -F/ '$2 !~ /^volume[0-9]+$/ {exit 1}' || return 1
-  # DSM runs preinst as the unprivileged package user (conf/privilege run-as=package).
-  # Shared folders use Synology ACLs (mode 0000) that deny traversal to a package user,
-  # so walk each path component while its parent is searchable and verify every reachable
-  # component is an existing, canonical, non-symlink directory. Deeper mounts still require
-  # existing host paths through Compose bind.create_host_path=false.
+  folder_err=''
+  if [ -z "$1" ]; then
+    folder_err='value is empty (not provided by installer wizard)'
+    return 1
+  fi
+  case "$1" in /volume[0-9]*/*) ;; *)
+    folder_err="value '$1' must start with /volumeN/"
+    return 1 ;;
+  esac
+  case "$1" in *[!A-Za-z0-9_./-]*|*//*|*/|*/../*|*/..|*/./*|*/.)
+    folder_err="value '$1' contains disallowed characters, spaces, trailing slash, or traversal"
+    return 1 ;;
+  esac
+  vol=${1#/}
+  vol=${vol%%/*}
+  case "${vol#volume}" in ''|*[!0-9]*)
+    folder_err="value '$1' has invalid volume segment '/$vol'"
+    return 1 ;;
+  esac
+  # DSM runs preinst as the unprivileged package user (conf/privilege run-as=package)
+  # under Synology ACLs and AppArmor. Walk each path component while reachable and
+  # refuse missing paths, non-directories, symlinks, and non-canonical targets. If
+  # Synology ACLs or AppArmor deny access (EACCES/EPERM) to a component under a
+  # volume, stop walking there; Container Manager still enforces existing host paths
+  # through Compose bind.create_host_path=false.
   prefix=''
   rest=${1#/}
   while [ -n "$rest" ]; do
@@ -47,14 +66,49 @@ directory() {
       rest=${rest#*/}
     fi
     prefix="$prefix/$part"
-    [ -d "$prefix" ] && [ ! -L "$prefix" ] && [ "$(readlink -f "$prefix")" = "$prefix" ] || return 1
+    if [ -L "$prefix" ]; then
+      folder_err="'$prefix' is a symbolic link"
+      return 1
+    fi
+    if [ -d "$prefix" ]; then
+      if real=$(readlink -f "$prefix" 2>&1); then
+        if [ "$real" != "$prefix" ]; then
+          folder_err="'$prefix' resolves to '$real' instead of '$prefix'"
+          return 1
+        fi
+      else
+        case "$real" in
+          *[Pp]ermission\ denied*|*[Oo]peration\ not\ permitted*)
+            break ;;
+          *)
+            folder_err="readlink failed for '$prefix': $real"
+            return 1 ;;
+        esac
+      fi
+    elif [ -e "$prefix" ]; then
+      folder_err="'$prefix' exists but is not a directory"
+      return 1
+    else
+      probe=$(ls -ld "$prefix" 2>&1 >/dev/null || true)
+      case "$probe" in
+        *[Pp]ermission\ denied*|*[Oo]peration\ not\ permitted*)
+          if [ "$prefix" = "/$vol" ]; then
+            folder_err="cannot access volume '$prefix' as $(id -un 2>/dev/null || echo unknown): $probe"
+            return 1
+          fi
+          break ;;
+        *)
+          folder_err="'$prefix' does not exist or is unreadable as $(id -un 2>/dev/null || echo unknown) (${probe:-no detail})"
+          return 1 ;;
+      esac
+    fi
     if [ -n "$rest" ] && ! (cd -- "$prefix") 2>/dev/null; then
       break
     fi
   done
 }
 check_folder() {
-  directory "$2" || { printf '%s: choose an existing, canonical /volumeN folder without spaces or traversal.\n' "$1" >&2; exit 1; }
+  directory "$2" || { printf '%s: choose an existing, canonical /volumeN folder without spaces or traversal (%s).\n' "$1" "$folder_err" >&2; exit 1; }
 }
 check_folder 'Manager state folder' "${wizard_state:-}"
 check_folder 'Media folder' "${wizard_media:-}"
