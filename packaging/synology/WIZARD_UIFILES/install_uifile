@@ -1,7 +1,7 @@
 [{
   "step_title":"Frameleaf Manager",
   "items":[{"type":"textfield","desc":"Create four separate folders on a persistent volume first. Manager keeps original media in place. It has Docker socket access to manage library services.","subitems":[
-    {"key":"wizard_state","desc":"Manager state folder (contains the private claim key)","defaultValue":"/volume1/frameleaf/manager","validator":{"allowBlank":false}},
+    {"key":"wizard_state","desc":"Manager state folder (configuration and local TLS state)","defaultValue":"/volume1/frameleaf/manager","validator":{"allowBlank":false}},
     {"key":"wizard_media","desc":"Media folder","defaultValue":"/volume1/frameleaf/media","validator":{"allowBlank":false}},
     {"key":"wizard_databases","desc":"Database parent folder","defaultValue":"/volume1/frameleaf/databases","validator":{"allowBlank":false}},
     {"key":"wizard_backups","desc":"Encrypted database backup folder","defaultValue":"/volume1/frameleaf/backups","validator":{"allowBlank":false}},

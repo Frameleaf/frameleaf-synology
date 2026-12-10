@@ -65,5 +65,7 @@ let server;
   assert.equal(calls[0].headers['x-syno-token'], undefined, 'DSM CSRF tokens must stay in the DSM authentication helper');
   server.close();
   assert.match(await invoke(), /^Status: 503 /, 'A stopped Manager must fail without disclosing request data');
+  fs.rmSync(path.join(directory, 'project/.env'));
+  assert.match(await invoke(), /^Status: 503 /, 'A missing package .env must return a clean 503 JSON response');
   console.log('PASS: DSM administrator setup, expired/missing/member sessions refused, origin/method/body guards, exact name/password body, verified upstream TLS and session-cookie forwarding.');
 })().catch(error => { console.error(error.message); process.exitCode = 1; }).finally(() => { server?.close(); fs.rmSync(directory, { recursive: true, force: true }); });

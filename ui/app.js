@@ -18,10 +18,34 @@ const state = {
   pendingReview: null,
   folderDialog: null,
   inlinePickers: {},
-  sbDraftFolders: null,
   sbSnapshotBrowser: null,
   photoAppInspect: null,
 };
+function resetSessionState() {
+  state.csrf = '';
+  state.authenticated = false;
+  state.dashboard = null;
+  state.existingServers = [];
+  state.serverBackup = null;
+  state.cloudUsage = null;
+  state.cloudPurge = null;
+  state.cloudLocations = null;
+  state.restoredSettings = null;
+  state.pendingReview = null;
+  state.folderDialog = null;
+  state.inlinePickers = {};
+  state.sbSnapshotBrowser = null;
+  state.photoAppInspect = null;
+  state.requestKey = null;
+  if ($('#dialog')?.open) $('#dialog').close();
+}
+function dsmToken() {
+  try { return window.parent._S?.('SynoToken') || ''; } catch { return ''; }
+}
+function splitPair(value) {
+  const idx = value.indexOf(':');
+  return idx === -1 ? [value, ''] : [value.slice(0, idx), value.slice(idx + 1)];
+}
 const pages = ['Overview', 'Library setup', 'Services', 'Storage', 'Server backup', 'Database backups', 'Updates', 'Activity', 'Settings'];
 
 const button = (label, action, primary = false, disabled = false, extraClass = '') =>
@@ -122,13 +146,13 @@ async function api(path, body, download = false) {
     headers: body === undefined ? {} : {
       'Content-Type': 'application/json',
       'X-CSRF-Token': state.csrf,
-      ...(path === 'claim' ? { 'X-SYNO-TOKEN': window.parent._S?.('SynoToken') || '' } : {}),
+      ...(path === 'claim' ? { 'X-SYNO-TOKEN': dsmToken() } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    if (response.status === 401 && state.authenticated) { state.authenticated = false; state.csrf = ''; await boot(); }
+    if (response.status === 401 && state.authenticated) { resetSessionState(); await boot(); }
     const msg = error.code ? `${error.code.replaceAll('_', ' ')}${error.detail ? ` (${error.detail})` : ''}` : `Manager request failed (${response.status})`;
     const err = new Error(msg);
     err.status = response.status; err.code = error.code || ''; err.detail = error.detail || '';
@@ -260,11 +284,12 @@ function serverBackupOverviewCard() {
 // ---------------------------------------------------------------------------
 function currentSbSettings(sb) {
   const s = sb?.settings || DEFAULT_SB_SETTINGS;
+  const tz = s.timeZone || browserTimeZone();
   return {
-    folders: state.sbDraftFolders ?? [...(s.folders || [])],
+    folders: [...(s.folders || [])],
     exclusions: [...(s.exclusions || DEFAULT_SB_SETTINGS.exclusions)],
-    schedule: { time: s.schedule?.time || '02:00', stop: s.schedule?.stop ?? null },
-    timeZone: s.timeZone || browserTimeZone(),
+    schedule: { time: (s.schedule?.time || '02:00').slice(0, 5), stop: s.schedule?.stop ? s.schedule.stop.slice(0, 5) : null },
+    ...(tz ? { timeZone: tz } : {}),
     limitMbps: s.limitMbps ?? null,
     retention: {
       keepLast: s.retention?.keepLast ?? 7,
@@ -369,12 +394,13 @@ async function renderServerBackupPage() {
 
   // 5. Recovery key & Cloud key escrow
   if (linked) {
+    const keyReady = !!(sb.key?.saved || sb.state === 'on' || (sb.snapshots || []).length > 0);
     const keyWarning = !sb.key?.saved && (sb.state === 'on' || (sb.snapshots || []).length > 0)
       ? notice('Save your Server Backup recovery key', 'Your backups are encrypted with a key that exists only on this NAS. Without it, backups cannot be opened if this NAS fails.', true)
       : '';
     html += panel(
       'Encryption & recovery key',
-      `${keyWarning}<dl class="kv"><dt>Recovery key status</dt><dd>${sb.key?.saved ? `Saved (${esc(date(sb.key.savedAt))})` : 'Not confirmed saved yet'}</dd><dt>Locked Cloud key copy</dt><dd>${cloud?.keyCopyAt ? `Enabled (${esc(date(cloud.keyCopyAt))})` : 'Disabled'}</dd></dl><div class="actions space-top">${!sb.key?.saved ? button('Show & save recovery key', 'sb-first-key', true) : button('View recovery key', 'sb-view-key')}${cloud ? (cloud.keyCopyAt ? button('Remove Cloud key copy', 'sb-key-copy-remove') : button('Keep locked key copy in Cloud', 'sb-key-copy-save')) : ''}${button('Enter key from another server', 'sb-adopt-key-open')}</div>`,
+      `${keyWarning}<dl class="kv"><dt>Recovery key status</dt><dd>${sb.key?.saved ? `Saved (${esc(date(sb.key.savedAt))})` : 'Not confirmed saved yet'}</dd><dt>Locked Cloud key copy</dt><dd>${cloud?.keyCopyAt ? `Enabled (${esc(date(cloud.keyCopyAt))})` : 'Disabled'}</dd></dl><div class="actions space-top">${!sb.key?.saved ? button('Show & save recovery key', 'sb-first-key', true) : button('View recovery key', 'sb-view-key')}${cloud ? (cloud.keyCopyAt ? button('Remove Cloud key copy', 'sb-key-copy-remove') : button('Keep locked key copy in Cloud', 'sb-key-copy-save', false, !keyReady)) : ''}${button('Enter key from another server', 'sb-adopt-key-open')}</div>`,
     );
   }
 
@@ -781,7 +807,7 @@ function openSbSettingsDialog() {
   const cfg = currentSbSettings(state.serverBackup);
   dialog(
     'Server Backup settings',
-    `<form data-form="sb-settings"><div class="split">${field('Daily start time (24h HH:MM)', 'time', cfg.schedule.time, 'time', 'required')}${field('Optional stop window (HH:MM)', 'stop', cfg.schedule.stop || '', 'time', '', 'Leave blank to let scheduled backups run to completion.')}</div><div class="split">${field('Upload speed limit (Mbps)', 'limitMbps', cfg.limitMbps ?? '', 'number', 'min="1" max="10000" step="0.5" placeholder="Unlimited"')}${field('Keep latest snapshots', 'keepLast', cfg.retention.keepLast, 'number', 'required min="1" max="100"')}</div><div class="split">${field('Keep daily snapshots (days)', 'keepDays', cfg.retention.keepDays, 'number', 'required min="0" max="3650"')}${field('Keep monthly snapshots (months)', 'keepMonthly', cfg.retention.keepMonthly, 'number', 'required min="0" max="120"')}</div>${textarea('Exclusions (one pattern per line)', 'exclusions', cfg.exclusions.join('\n'), 'placeholder="*.tmp\ncache/"', 6)}<div class="actions space-top"><button class="btn primary" type="submit">Save settings</button></div></form>`,
+    `<form data-form="sb-settings"><div class="split">${field('Daily start time (24h HH:MM)', 'time', cfg.schedule.time, 'time', 'required')}${field('Optional stop window (HH:MM)', 'stop', cfg.schedule.stop || '', 'time', '', 'Leave blank to let scheduled backups run to completion.')}</div><div class="split">${field('Upload speed limit (Mbps)', 'limitMbps', cfg.limitMbps ?? '', 'number', 'min="0.5" max="10000" step="0.5" placeholder="Unlimited"')}${field('Keep latest snapshots', 'keepLast', cfg.retention.keepLast, 'number', 'required min="1" max="100"')}</div><div class="split">${field('Keep daily snapshots (days)', 'keepDays', cfg.retention.keepDays, 'number', 'required min="0" max="3650"')}${field('Keep monthly snapshots (months)', 'keepMonthly', cfg.retention.keepMonthly, 'number', 'required min="0" max="120"')}</div>${textarea('Exclusions (one pattern per line)', 'exclusions', cfg.exclusions.join('\n'), 'placeholder="*.tmp\ncache/"', 6)}<div class="actions space-top"><button class="btn primary" type="submit">Save settings</button></div></form>`,
     true,
   );
 }
@@ -813,7 +839,7 @@ async function openSnapshotContentsDialog(snapshot) {
     return;
   }
   state.sbSnapshotBrowser = { snapshot, contents: folders };
-  const rows = folders.map((f, idx) => `<tr><td><input type="checkbox" name="folder" value="${idx}" ${f.reachable ? 'checked' : 'disabled'}></td><td class="mono">${esc(f.path)}</td><td>${f.kind === 'manager' ? badge(roleLabel(f.role), 'muted') : badge('Folder', 'ok')}</td><td>${esc(`${f.files} files · ${fmtSize(f.bytes)}`)}</td><td>${f.reachable ? badge('Reachable', 'ok') : badge('Not mapped here', 'err')}</td></tr>`).join('');
+  const rows = folders.map((f, idx) => `<tr><td><input type="checkbox" name="folder" value="${idx}" ${f.reachable ? 'checked' : 'disabled data-unreachable="1"'}></td><td class="mono">${esc(f.path)}</td><td>${f.kind === 'manager' ? badge(roleLabel(f.role), 'muted') : badge('Folder', 'ok')}</td><td>${esc(`${f.files} files · ${fmtSize(f.bytes)}`)}</td><td>${f.reachable ? badge('Reachable', 'ok') : badge('Restore into custom folder', 'warn')}</td></tr>`).join('');
   dialog(
     `Restore folders · ${snapshot}`,
     `<form data-form="sb-restore-contents"><p class="small muted">Choose folders from this snapshot to restore back to their original paths or into another folder.</p><div class="table-wrap small-top"><table><thead><tr><th></th><th>Folder</th><th>Type</th><th>Size</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div><label class="inline-check"><input type="checkbox" id="sb-restore-custom" name="useCustomInto">Restore into a different folder</label><div id="sb-restore-into-wrap" hidden>${pathField('Restore destination folder', 'into', defaultBrowseStart(), '')}</div><div class="actions space-top"><button class="btn primary" type="submit">Start restore</button></div></form>`,
@@ -856,14 +882,7 @@ async function openExternalFoldersDialog() {
 // Action Dispatcher
 // ---------------------------------------------------------------------------
 async function saveSbSettings(nextSettings) {
-  const sb = state.serverBackup;
-  if (sb?.state === 'on') {
-    await api('server-backup-settings', nextSettings);
-    state.sbDraftFolders = null;
-  } else {
-    state.sbDraftFolders = nextSettings.folders;
-    await api('server-backup-settings', nextSettings).catch(() => {});
-  }
+  state.serverBackup = await api('server-backup-settings', nextSettings);
 }
 
 async function action(value) {
@@ -878,7 +897,7 @@ async function action(value) {
   }
   if (value === 'logout') {
     await api('logout', {});
-    state.csrf = ''; state.authenticated = false; state.dashboard = null; state.existingServers = []; state.serverBackup = null;
+    resetSessionState();
     await boot(); return;
   }
   if (value.startsWith('setup:')) {
@@ -940,8 +959,11 @@ async function action(value) {
     const payload = { [operation === 'install' ? 'reviewId' : 'id']: id, key: state.requestKey };
     if (operation === 'install' && state.pendingReview?.approvalToken) payload.approvalToken = state.pendingReview.approvalToken;
     if (operation === 'install' && state.pendingReview?.requiresBootstrap) {
-      const name = $('#bootstrapName')?.value?.trim(), email = $('#bootstrapEmail')?.value?.trim(), password = $('#bootstrapPassword')?.value;
+      const name = $('#bootstrapName')?.value?.trim(), email = $('#bootstrapEmail')?.value?.trim(), password = $('#bootstrapPassword')?.value ?? '';
       if (!name || !email || !password) throw new Error('Initial administrator name, email and password are required');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid administrator email address');
+      const passBytes = new TextEncoder().encode(password).length;
+      if (password.length < 8 || passBytes > 72 || password.includes('\0')) throw new Error('Administrator password must be 8 to 72 bytes');
       payload.bootstrap = { name, email, password };
     }
     await api(operation, payload);
@@ -1059,7 +1081,6 @@ async function action(value) {
     const cfg = currentSbSettings(state.serverBackup);
     if (!cfg.folders.length) throw new Error('Add at least one folder before turning on Server Backup');
     await api('server-backup-turn-on', cfg);
-    state.sbDraftFolders = null;
     toast('Server Backup turned on.'); await render(); return;
   }
   if (value === 'sb-turn-off') { await api('server-backup-turn-off', {}); toast('Server Backup turned off.'); await render(); return; }
@@ -1183,11 +1204,13 @@ async function submit(form) {
     $('#dialog').close(); state.page = 'Activity'; await refresh(); return;
   }
   if (kind === 'ext-folder-add') {
+    const source = input.source.trim(), target = input.target.trim();
+    if (!source.startsWith('/') || !target.startsWith('/')) throw new Error('Both host and container paths must start with /');
     const { services } = await api('container-settings');
     const next = structuredClone(services || {});
     next['frameleaf-server'] ??= { environment: {}, mounts: [] };
     next['frameleaf-server'].mounts ??= [];
-    next['frameleaf-server'].mounts.push({ source: input.source.trim(), target: input.target.trim(), readOnly: !!form.elements.readOnly?.checked });
+    next['frameleaf-server'].mounts.push({ source, target, readOnly: !!form.elements.readOnly?.checked });
     await api('container-settings', { services: next, key: state.requestKey || crypto.randomUUID() });
     $('#dialog').close(); state.page = 'Activity'; await refresh(); toast('External folder added.'); return;
   }
@@ -1214,11 +1237,12 @@ async function submit(form) {
   if (kind === 'sb-settings') {
     const cfg = currentSbSettings(state.serverBackup);
     const exclusions = input.exclusions.split('\n').map(s => s.trim()).filter(Boolean);
+    const tz = browserTimeZone();
     const next = {
       folders: cfg.folders,
       exclusions,
-      schedule: { time: input.time, stop: input.stop ? input.stop : null },
-      ...(browserTimeZone() ? { timeZone: browserTimeZone() } : {}),
+      schedule: { time: input.time.slice(0, 5), stop: input.stop ? input.stop.slice(0, 5) : null },
+      ...(tz ? { timeZone: tz } : {}),
       limitMbps: input.limitMbps ? Number(input.limitMbps) : null,
       retention: { keepLast: Number(input.keepLast), keepDays: Number(input.keepDays), keepMonthly: Number(input.keepMonthly) },
     };
@@ -1299,7 +1323,7 @@ document.addEventListener('click', event => {
   }
   const navBtn = event.target.closest('[data-folder-nav]');
   if (navBtn) {
-    const [mode, targetKey] = navBtn.dataset.folderNav.split(':');
+    const [mode, targetKey] = splitPair(navBtn.dataset.folderNav);
     const targetPath = navBtn.dataset.path;
     void run(async () => {
       if (mode === 'inline') await loadInlineFolderBrowser(targetKey, targetPath);
@@ -1309,7 +1333,7 @@ document.addEventListener('click', event => {
   }
   const pickBtn = event.target.closest('[data-folder-pick]');
   if (pickBtn) {
-    const [mode, targetKey] = pickBtn.dataset.folderPick.split(':');
+    const [mode, targetKey] = splitPair(pickBtn.dataset.folderPick);
     const chosen = pickBtn.dataset.path;
     void run(async () => {
       if (mode === 'inline') {
@@ -1332,7 +1356,7 @@ document.addEventListener('click', event => {
   const mkdirBtn = event.target.closest('[data-folder-mkdir]');
   if (mkdirBtn) {
     const key = mkdirBtn.dataset.folderMkdir;
-    const [mode, targetKey] = key.split(':');
+    const [mode, targetKey] = splitPair(key);
     const input = document.querySelector(`[data-mkdir-input="${CSS.escape(key)}"]`);
     const name = input?.value?.trim();
     if (!name) { toast('Enter a folder name.'); return; }
@@ -1375,8 +1399,21 @@ document.addEventListener('change', event => {
     if (applyBtn) applyBtn.disabled = !event.target.checked;
   }
   if (event.target.id === 'sb-restore-custom') {
+    const custom = event.target.checked;
     const wrap = $('#sb-restore-into-wrap');
-    if (wrap) wrap.hidden = !event.target.checked;
+    if (wrap) wrap.hidden = !custom;
+    for (const box of document.querySelectorAll('#dialog input[name="folder"][data-unreachable="1"]')) {
+      box.disabled = !custom;
+      if (!custom) box.checked = false;
+    }
+  }
+  if (event.target.id === 'sourceId' && event.target.form?.dataset.kind === 'adopt') {
+    const chosen = state.existingServers.find(s => s.id === event.target.value);
+    if (chosen) {
+      if (event.target.form.elements.name) event.target.form.elements.name.value = chosen.project || 'My library';
+      if (event.target.form.elements.port) event.target.form.elements.port.value = String(chosen.port ?? state.dashboard?.suggestedPort ?? 2283);
+      if (event.target.form.elements.ml) event.target.form.elements.ml.value = (typeof chosen.ml === 'boolean' ? chosen.ml : hasGpu(state.dashboard?.host?.acceleration)) ? 'true' : 'false';
+    }
   }
 });
 

@@ -109,7 +109,10 @@ const server = http.createServer(async (request, response) => {
   if (endpoint === 'server-backup-cloud-purge') { reply({ purge: sbPurge }); return; }
   if (endpoint === 'server-backup-cloud-locations') { reply({ locations: [{ locationId: 'us-east', city: 'Ashburn', country: 'United States', countryCode: 'US' }] }); return; }
   if (endpoint === 'server-backup-cloud-location') { sb.cloud.locationId = input.locationId; reply(sb); return; }
-  if (endpoint === 'server-backup-settings') { sb.settings = input; reply(sb); return; }
+  if (endpoint === 'server-backup-settings') {
+    if (input.folders.includes('/volume1/overlap-fail')) { reply({ code: 'server_backup_folders_overlap', detail: '/volume1/overlap-fail' }, 409); return; }
+    sb.settings = input; reply(sb); return;
+  }
   if (endpoint === 'server-backup-turn-on') { sb.state = 'on'; sb.settings = input; sb.next = Date.now() + 3600_000; reply(sb); return; }
   if (endpoint === 'server-backup-turn-off') { sb.state = 'off'; sb.next = null; reply(sb); return; }
   if (endpoint === 'server-backup-first-key') { reply({ code: 'FLRK-AAAA-BBBB-CCCC-DDDD' }); return; }
@@ -119,7 +122,7 @@ const server = http.createServer(async (request, response) => {
   if (endpoint === 'server-backup-run') { sb.running = { kind: 'backup', trigger: 'you', startedAt: Date.now(), files: 12, bytes: 50 * 1024 ** 2, totalBytes: 100 * 1024 ** 2, bytesPerSecond: 10 * 1024 ** 2, secondsLeft: 5 }; reply(sb); return; }
   if (endpoint === 'server-backup-stop') { sb.running = null; reply(sb); return; }
   if (endpoint === 'server-backup-browse') { reply({ path: input.path, entries: [{ name: 'volume1', type: 'folder', bytes: 0, modified: 0 }, { name: 'notes.txt', type: 'file', bytes: 2048, modified: Date.now() }] }); return; }
-  if (endpoint === 'server-backup-contents') { reply({ folders: [{ path: '/volume1/documents', kind: 'folder', files: 10, bytes: 40960, reachable: true }] }); return; }
+  if (endpoint === 'server-backup-contents') { reply({ folders: [{ path: '/volume1/documents', kind: 'folder', files: 10, bytes: 40960, reachable: true }, { path: '/volume9/old-nas', kind: 'folder', files: 5, bytes: 10240, reachable: false }] }); return; }
   if (endpoint === 'server-backup-restore') { reply(sb); return; }
   if (endpoint === 'server-backup-cloud-machines') { reply({ machines: [{ instanceId: '44444444-4444-4444-8444-444444444444', name: 'Old DS920+', lastBackupAt: '2026-12-01T02:00:00Z' }] }); return; }
   if (endpoint === 'server-backup-cloud-takeover') { sb.cloud.takeover = { fromInstanceId: input.instanceId }; reply(sb); return; }
@@ -168,6 +171,9 @@ let base;
     await page.getByText('Cloud backup storage region saved.', { exact: true }).waitFor();
     assert.equal(calls.find(c => c.endpoint === 'server-backup-cloud-location').input.locationId, 'us-east');
     await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+    await page.getByLabel('Or enter a host folder path directly', { exact: true }).fill('/volume1/overlap-fail');
+    await page.getByRole('button', { name: 'Use entered path', exact: true }).click();
+    await page.getByText(/server backup folders overlap/).waitFor();
     await page.getByRole('button', { name: 'Use this folder', exact: true }).click();
     await page.getByText('Added /volume1/photos to Server Backup.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Turn on Server Backup', exact: true }).click();
@@ -192,6 +198,15 @@ let base;
     await page.getByRole('button', { name: 'Restore selected', exact: true }).click();
     await page.getByText('Restore started.', { exact: true }).waitFor();
     assert.deepEqual(calls.find(c => c.endpoint === 'server-backup-restore').input.items, [['notes.txt']]);
+    await page.getByRole('button', { name: 'Restore folders', exact: true }).click();
+    const unreachableBox = page.locator('input[name="folder"][data-unreachable="1"]');
+    assert.equal(await unreachableBox.isDisabled(), true, 'Unreachable folders stay disabled for in-place restore');
+    await page.locator('#sb-restore-custom').check();
+    assert.equal(await unreachableBox.isDisabled(), false, 'Custom destination enables restoring unreachable folders from an old NAS');
+    await unreachableBox.check();
+    await page.getByRole('button', { name: 'Start restore', exact: true }).click();
+    await page.getByText('Folder restore started.', { exact: true }).waitFor();
+    assert.deepEqual(calls.filter(c => c.endpoint === 'server-backup-restore').at(-1).input.items, [['volume1', 'documents'], ['volume9', 'old-nas']]);
     await page.getByRole('button', { name: 'Replace a previous server', exact: true }).click();
     await page.getByRole('button', { name: 'Request takeover', exact: true }).click();
     await page.getByRole('button', { name: 'Check takeover status', exact: true }).click();

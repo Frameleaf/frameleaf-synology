@@ -100,7 +100,8 @@ for volume in /volume[0-9]*; do
   [ -d "$volume" ] && [ ! -L "$volume" ] && [ "$(readlink -f "$volume")" = "$volume" ] || continue
   case "${volume#/volume}" in ''|*[!0-9]*) continue ;; esac
   folder_roots="$folder_roots${folder_roots:+:}$volume"
-  printf '      - type: bind\n        source: %s\n        target: %s\n        bind: {create_host_path: false}\n' "$volume" "$volume" >> "$stage/project/compose.yaml"
+  grep -Fxq "        target: $volume" "$stage/project/compose.yaml" ||
+    printf '      - type: bind\n        source: %s\n        target: %s\n        bind: {create_host_path: false}\n' "$volume" "$volume" >> "$stage/project/compose.yaml"
 done
 [ -n "$folder_roots" ] || { echo 'No /volumeN storage volume was found.' >&2; exit 1; }
 printf 'FOLDER_ROOTS=%s\n' "$folder_roots" >> "$stage/project/.env"

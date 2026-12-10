@@ -108,6 +108,7 @@ openssl x509 -in /volume1/@appdata/FrameleafManager/ca.crt -signkey /volume1/@ap
 mv /volume1/@appdata/FrameleafManager/ca.expired.crt /volume1/@appdata/FrameleafManager/ca.crt
 if openssl verify -CAfile /volume1/@appdata/FrameleafManager/ca.crt /volume1/@appdata/FrameleafManager/ca.crt >/dev/null 2>&1; then exit 1; fi
 sh /volume1/unpack/scripts/preinst
+test "$(grep -c '        target: /volume1$' /volume1/unpack/payload/project/compose.yaml)" = 1
 openssl x509 -in /volume1/unpack/payload/project/ca.crt -checkend 2592000 -noout >/dev/null
 cmp /volume1/unpack/payload/project/ca.key /volume1/@appdata/FrameleafManager/ca.key
 sh /volume1/unpack/scripts/postupgrade
