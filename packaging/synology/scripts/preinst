@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export LC_ALL=C
 umask 077
 : "${SYNOPKG_PKGINST_TEMP_DIR:?Missing DSM installer staging directory}"
 stage=$SYNOPKG_PKGINST_TEMP_DIR
@@ -31,10 +32,35 @@ directory() {
   case "$1" in /volume[0-9]*/*) ;; *) return 1 ;; esac
   case "$1" in *[!A-Za-z0-9_./-]*|*//*|*/|*/../*|*/..|*/./*|*/.) return 1 ;; esac
   printf '%s\n' "$1" | awk -F/ '$2 !~ /^volume[0-9]+$/ {exit 1}' || return 1
-  [ -d "$1" ] && [ "$(readlink -f "$1")" = "$1" ]
+  # DSM runs preinst as the unprivileged package user (conf/privilege run-as=package).
+  # Shared folders use Synology ACLs (mode 0000) that deny traversal to a package user,
+  # so walk each path component while its parent is searchable and verify every reachable
+  # component is an existing, canonical, non-symlink directory. Deeper mounts still require
+  # existing host paths through Compose bind.create_host_path=false.
+  prefix=''
+  rest=${1#/}
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then
+      rest=''
+    else
+      rest=${rest#*/}
+    fi
+    prefix="$prefix/$part"
+    [ -d "$prefix" ] && [ ! -L "$prefix" ] && [ "$(readlink -f "$prefix")" = "$prefix" ] || return 1
+    if [ -n "$rest" ] && ! (cd -- "$prefix") 2>/dev/null; then
+      break
+    fi
+  done
 }
-for folder in "${wizard_state:-}" "${wizard_media:-}" "${wizard_databases:-}" "${wizard_backups:-}"; do
-  directory "$folder" || { echo 'Choose existing, canonical, separate /volumeN folders without spaces or traversal.' >&2; exit 1; }
+check_folder() {
+  directory "$2" || { printf '%s: choose an existing, canonical /volumeN folder without spaces or traversal.\n' "$1" >&2; exit 1; }
+}
+check_folder 'Manager state folder' "${wizard_state:-}"
+check_folder 'Media folder' "${wizard_media:-}"
+check_folder 'Database parent folder' "${wizard_databases:-}"
+check_folder 'Database backup folder' "${wizard_backups:-}"
+for folder in "$wizard_state" "$wizard_media" "$wizard_databases" "$wizard_backups"; do
   for other in "$wizard_state" "$wizard_media" "$wizard_databases" "$wizard_backups"; do
     [ "$folder" = "$other" ] && continue
     case "$folder/" in "$other/"*) echo 'Storage folders must not overlap.' >&2; exit 1 ;; esac
