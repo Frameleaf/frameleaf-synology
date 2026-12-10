@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: Frameleaf/frameleaf-app
-          ref: 483517459d936c9425df785b0ee67426f8c7adc5
+          ref: 89c93b572313576db19163ae09b92ace1d35d9b5
           path: frameleaf-app
           persist-credentials: false
       - name: Install the pinned Manager verifier dependencies
