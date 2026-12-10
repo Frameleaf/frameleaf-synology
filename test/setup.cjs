@@ -50,7 +50,7 @@ let server;
   for (const body of ['invalid json', '[]', extra, JSON.stringify({ name: 'Fixture owner' }), input + input]) {
     assert.match(await invoke({}, body), /^Status: 400 /); assert.equal(calls.length, 0);
   }
-  const result = await invoke();
+  const result = await invoke({ CONTENT_TYPE: 'application/json; charset=utf-8' });
   assert.match(result, /^Status: 201 /);
   assert(result.includes('Set-Cookie: __Host-frameleaf-manager=fixture-session; Secure; HttpOnly; Path=/'));
   assert(result.includes('"csrf":"fixture-csrf"'));

@@ -9,7 +9,10 @@ fail() {
 }
 [ "${REQUEST_METHOD:-}" = POST ] || fail '405 Method Not Allowed' invalid_method
 [ "${REQUEST_SCHEME:-}" = https ] || fail '403 Forbidden' dsm_https_required
-[ "${CONTENT_TYPE:-}" = application/json ] || fail '415 Unsupported Media Type' invalid_content_type
+case "${CONTENT_TYPE:-}" in
+  application/json|application/json\;*) ;;
+  *) fail '415 Unsupported Media Type' invalid_content_type ;;
+esac
 case "${CONTENT_LENGTH:-}" in ''|*[!0-9]*) fail '400 Bad Request' invalid_body ;; esac
 [ "$CONTENT_LENGTH" -le 4096 ] || fail '413 Content Too Large' invalid_body
 package=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd -P)

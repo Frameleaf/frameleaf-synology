@@ -103,14 +103,19 @@ ln -s ca.key.saved /volume1/@appdata/FrameleafManager/ca.key
 if sh /volume1/unpack/scripts/preinst; then exit 1; fi
 rm /volume1/@appdata/FrameleafManager/ca.key
 mv /volume1/@appdata/FrameleafManager/ca.key.saved /volume1/@appdata/FrameleafManager/ca.key
-# Expired local TLS recovers during upgrade without rotating its validated private key.
+# Expired local TLS recovers during upgrade without rotating its validated private key, and postupgrade persists it.
 openssl x509 -in /volume1/@appdata/FrameleafManager/ca.crt -signkey /volume1/@appdata/FrameleafManager/ca.key -not_before 20200101000000Z -not_after 20210101000000Z -out /volume1/@appdata/FrameleafManager/ca.expired.crt 2>/dev/null
 mv /volume1/@appdata/FrameleafManager/ca.expired.crt /volume1/@appdata/FrameleafManager/ca.crt
 if openssl verify -CAfile /volume1/@appdata/FrameleafManager/ca.crt /volume1/@appdata/FrameleafManager/ca.crt >/dev/null 2>&1; then exit 1; fi
 sh /volume1/unpack/scripts/preinst
 openssl x509 -in /volume1/unpack/payload/project/ca.crt -checkend 2592000 -noout >/dev/null
 cmp /volume1/unpack/payload/project/ca.key /volume1/@appdata/FrameleafManager/ca.key
-sh /volume1/unpack/scripts/postinst
+sh /volume1/unpack/scripts/postupgrade
+openssl x509 -in /volume1/@appdata/FrameleafManager/ca.crt -checkend 2592000 -noout >/dev/null
+cmp /volume1/unpack/payload/project/ca.crt /volume1/@appdata/FrameleafManager/ca.crt
+# Non-numeric /volume1bak directories must never be mapped as storage volumes.
+mkdir -p /volume1bak
+chmod 755 /volume1bak
 tls_before=$(sha256sum /volume1/unpack/payload/project/ca.crt /volume1/unpack/payload/project/ca.key)
 before=$(sha256sum /volume1/unpack/payload/project/.env)
 if wizard_manager_port=0 sh /volume1/unpack/scripts/preinst; then exit 1; fi
@@ -172,6 +177,7 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.deepEqual(JSON.parse(connection), { managerOrigin: 'https://nas.example:5001', dsmOrigin: 'https://nas.example:5001' });
   const proxy = fs.readFileSync(path.join(payload, 'project/manager.conf'), 'utf8');
   assert(proxy.includes('location ^~ /frameleaf-manager/') && proxy.includes('proxy_ssl_verify on;') && proxy.includes('proxy_ssl_name nas.example;'));
+  assert(proxy.includes('proxy_http_version 1.1;') && proxy.includes('proxy_buffering off;') && proxy.includes('proxy_read_timeout 300s;') && proxy.includes('proxy_send_timeout 300s;'));
   assert(proxy.includes('proxy_ssl_trusted_certificate /var/packages/FrameleafManager/target/project/ca.crt;'));
   assert(proxy.includes('proxy_set_header Cookie $frameleaf_manager_cookie;') && proxy.includes('__Host-frameleaf-manager=[0-9a-f]{64}'));
   assert.equal(fs.statSync(path.join(payload, 'project/ca.key')).mode & 0o777, 0o600);

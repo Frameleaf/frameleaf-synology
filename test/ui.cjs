@@ -6,7 +6,8 @@ const { chromium } = require('playwright');
 const calls = [];
 let containerServices = { 'frameleaf-server': { environment: { TZ: 'America/Edmonton' }, mounts: [] } };
 let sourceSettings = { ffmpeg: { crf: 23 } };
-let signedIn = false, running = true, unlocked = false, claimed = true, unavailable = false;
+let signedIn = false, running = true, unlocked = false, claimed = true, unavailable = false, autoUpdate = true;
+let blockReview = false;
 let installation = { name: 'Home library', ml: true, release: 'frameleaf-v3.1.0-1', databasePath: '/volume1/docker/databases/new', mounts: [{ source: '/volume1/photos', target: '/data', readOnly: false }] };
 const server = http.createServer(async (request, response) => {
   if (request.url === '/webman/3rdparty/FrameleafManager/setup.cgi') {
@@ -35,21 +36,25 @@ const server = http.createServer(async (request, response) => {
   if (endpoint === 'login') { signedIn = true; reply({ csrf: 'fixture-csrf' }); return; }
   if (!signedIn) { reply({ code: 'sign_in_required' }, 401); return; }
   if (request.method === 'POST' && request.headers['x-csrf-token'] !== 'fixture-csrf') { reply({ code: 'invalid_csrf' }, 403); return; }
-  if (endpoint === 'dashboard') { reply({ csrf: 'fixture-csrf', installation, administrator: { name: 'Owner <script>window.leak=true</script>' }, managerOrigin: base, backupRoot: '/volume1/backups', host: { name: 'diskstation', available: true, acceleration: 'openvino' }, installations: [{ name: 'Home library', current: true, running: true, appPort: 2283, managerUrl: null }, { name: 'Family <b>archive</b>', current: false, running: false, appPort: 2290, managerUrl: null }], suggestedPort: 2291, appUrl: base.replace(/:\d+$/, ':2283'), services: [{ id: 'a'.repeat(64), service: 'server', running, health: 'unknown' }], operations: [], storageRoots: ['/volume1/photos'], databaseStorage: { suggestedPath: '/volume1/docker/databases' }, summary: { assets: 42, users: 1, albums: 2 } }); return; }
+  if (endpoint === 'dashboard') { reply({ csrf: 'fixture-csrf', installation, autoUpdate, rollback: installation ? { available: true, previous: 'frameleaf-v3.0.0-1', until: '2026-12-20T00:00:00Z' } : null, administrator: { name: 'Owner <script>window.leak=true</script>' }, managerOrigin: base, backupRoot: '/volume1/backups', host: { name: 'diskstation', available: true, acceleration: 'openvino' }, installations: [{ name: 'Home library', current: true, running: true, appPort: 2283, managerUrl: null }, { name: 'Family <b>archive</b>', current: false, running: false, appPort: 2290, managerUrl: null }], suggestedPort: 2291, appUrl: base.replace(/:\d+$/, ':2283'), services: [{ id: 'a'.repeat(64), service: 'server', running, health: 'unknown' }], operations: [], storageRoots: ['/volume1/photos'], databaseStorage: { suggestedPath: '/volume1/docker/databases' }, summary: { assets: 42, users: 1, albums: 2 } }); return; }
   if (endpoint === 'storage') { reply([{ path: '/volume1/photos', totalBytes: 1024 ** 4, availableBytes: 1024 ** 3 }]); return; }
   if (endpoint === 'releases') { reply([{ tag: 'frameleaf-v3.1.0-1' }, { tag: 'frameleaf-v3.1.0-2' }]); return; }
   if (endpoint === 'control') { running = input.action !== 'stop'; reply({ id: 'fixture-operation' }); return; }
   if (endpoint === 'logs') { reply({ logs: 'sanitized log <script>window.leak=true</script>' }); return; }
+  if (endpoint === 'diagnostics') { reply({ checks: [{ name: 'Docker', ok: true, detail: 'Connected' }] }); return; }
+  if (endpoint === 'auto-update') { autoUpdate = input.enabled; reply({ enabled: autoUpdate }); return; }
+  if (endpoint === 'review-rollback') { reply({ id: 'rollback-review', release: 'frameleaf-v3.0.0-1', recovery: 'Database only' }); return; }
+  if (endpoint === 'rollback') { reply({ id: 'fixture-operation' }); return; }
   if (endpoint === 'backup-status') { reply({ unlocked }); return; }
   if (endpoint === 'unlock-backups') { unlocked = true; reply({ unlocked }); return; }
   if (endpoint === 'backups') { reply([{ id: 'b'.repeat(64), time: '2026-10-07T12:00:00Z' }]); return; }
   if (endpoint === 'review-restore') { reply({ id: 'restore-review', port: 3434, release: 'frameleaf-v3.1.0-1', mediaIncluded: false, replacesInstallation: true, databaseStorage: { root: input.databaseRoot } }); return; }
-  if (endpoint === 'review') { reply({ id: 'install-review', tag: input.tag, databaseStorage: { root: input.databaseRoot }, recovery: 'Database only' }); return; }
+  if (endpoint === 'review') { reply(blockReview ? { ready: false, checks: [{ id: 'port', status: 'problem', code: 'port_in_use', detail: 'Port 2283 is busy' }] } : { ready: true, id: 'install-review', tag: input.tag, port: input.port, ml: input.ml, databaseStorage: { root: input.databaseRoot }, recovery: 'Database only' }); return; }
   if (endpoint === 'install') { reply({ id: 'fixture-operation' }); return; }
   if (endpoint === 'review-update') { reply({ id: 'update-review', from: 'frameleaf-v3.1.0-1', to: input.tag, recovery: 'Database only' }); return; }
   if (endpoint === 'restore' || endpoint === 'update') { reply({ id: 'fixture-operation' }); return; }
   if (endpoint === 'container-settings') { if (input) { containerServices = input.services; reply({ id: 'fixture-operation' }); } else reply({ services: containerServices }); return; }
-  if (endpoint === 'sources') { reply({ sources: [{ id: 'c'.repeat(64), project: 'immich', version: 'v2.1.0', unsupportedSettings: ['oauth'] }], refused: [] }); return; }
+  if (endpoint === 'sources') { reply({ sources: [{ id: 'c'.repeat(64), project: 'immich', version: 'v2.1.0', unsupportedSettings: ['oauth'] }], existingServers: [{ id: 'd'.repeat(64), project: 'frameleaf', product: 'Frameleaf', version: 'v3.1.0-1', port: 2283, ml: true, summary: { assets: 150, users: 2, albums: 4 }, mounts: [{ source: '/volume1/photos', target: '/data', readOnly: false }] }], refused: [] }); return; }
   if (endpoint === 'source-settings') { if (input.settings !== undefined) sourceSettings = input.settings ?? { ffmpeg: { crf: 23 } }; reply({ settings: sourceSettings, source: { unsupportedSettings: input.settings === undefined ? ['oauth'] : [] } }); return; }
   if (endpoint === 'logout') { signedIn = false; reply({ signedOut: true }); return; }
   reply({ code: 'fixture_endpoint_not_implemented' }, 400);
@@ -79,6 +84,19 @@ let base;
       await page.getByRole('heading', { name, exact: true }).waitFor();
     }
     assert.equal(await page.evaluate(() => window.leak), undefined);
+    await page.getByRole('button', { name: 'Services', exact: true }).click();
+    await page.getByRole('button', { name: 'Check connections', exact: true }).click();
+    await page.getByText('Connected', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Updates', exact: true }).click();
+    await page.getByRole('button', { name: 'Disable automatic updates', exact: true }).click();
+    await page.getByText('Automatic updates are disabled.', { exact: true }).waitFor();
+    assert.equal(calls.find(c => c.endpoint === 'auto-update').input.enabled, false);
+    await page.getByRole('button', { name: 'Review rollback', exact: true }).click();
+    await page.locator('#review-confirm').check();
+    await page.getByRole('button', { name: 'Confirm and continue', exact: true }).click();
+    await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
+    assert.equal(calls.filter(c => c.endpoint === 'rollback').length, 1);
     await page.getByRole('button', { name: 'Services', exact: true }).click();
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     assert(!calls.some(c => c.endpoint === 'control'));
@@ -121,6 +139,23 @@ let base;
     installation = null;
     await page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    // Existing unmanaged Docker Frameleaf server is surfaced right on Overview and can be added to Manager.
+    await page.getByText('Existing Frameleaf server detected', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Add to Manager', exact: true }).click();
+    assert.equal(await page.getByLabel('Library web port', { exact: true }).inputValue(), '2283');
+    blockReview = true;
+    await page.getByRole('button', { name: 'Review takeover', exact: true }).click();
+    await page.getByText('Pre-flight checks blocked continuation', { exact: true }).waitFor();
+    assert.equal(await page.locator('#review-confirm').count(), 0, 'Blocked review must not allow confirmation');
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    blockReview = false;
+    await page.getByRole('button', { name: 'Add to Manager', exact: true }).click();
+    await page.getByRole('button', { name: 'Review takeover', exact: true }).click();
+    await page.locator('#review-confirm').check();
+    await page.getByRole('button', { name: 'Confirm and continue', exact: true }).click();
+    await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
+    assert.equal(calls.filter(c => c.endpoint === 'review' && c.input.kind === 'adopt').length, 2);
+    assert.equal(calls.filter(c => c.endpoint === 'install').length, 1);
     await page.getByRole('navigation').getByRole('button', { name: 'Library setup', exact: true }).click();
     await page.getByRole('button', { name: 'Import settings', exact: true }).click();
     await page.getByRole('button', { name: 'Edit settings', exact: true }).click();
@@ -140,11 +175,11 @@ let base;
     await page.getByRole('button', { name: 'Review installation', exact: true }).click();
     const details = await page.locator('.review-json').textContent();
     assert(details.includes('/volume1/photos') && details.includes('4567') && details.includes('"ml": true'));
-    assert(!calls.some(call => call.endpoint === 'install'));
+    assert.equal(calls.filter(call => call.endpoint === 'install').length, 1);
     await page.locator('#review-confirm').check();
     await page.getByRole('button', { name: 'Confirm and continue', exact: true }).click();
     await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
-    assert.equal(calls.filter(call => call.endpoint === 'install').length, 1);
+    assert.equal(calls.filter(call => call.endpoint === 'install').length, 2);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.setViewportSize({ width: 760, height: 740 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
