@@ -1,0 +1,23 @@
+{
+  "app": "SYNO.SDS.App.FrameleafManager.Instance",
+  "title": "Frameleaf Manager",
+  "content": "help/enu/index.html",
+  "toc": [
+    {
+      "title": "Overview & Getting Started",
+      "content": "help/enu/index.html"
+    },
+    {
+      "title": "Storage & Volumes",
+      "content": "help/enu/storage.html"
+    },
+    {
+      "title": "Backups & Recovery",
+      "content": "help/enu/backups.html"
+    },
+    {
+      "title": "Network, HTTPS & Firewall",
+      "content": "help/enu/network.html"
+    }
+  ]
+}

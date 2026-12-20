@@ -173,6 +173,26 @@ let base;
     }
     assert.equal(await page.evaluate(() => window.leak), undefined);
 
+    // Deep-link hash navigation (#page=<slug>) on fresh load, hashchange, invalid slug fallback, and Synology backup guidance
+    await page.goto('about:blank');
+    await page.goto(base + '/frameleaf-manager/#page=storage');
+    await page.getByRole('heading', { name: 'Storage', exact: true }).waitFor();
+    await page.getByText('Synology Hyper Backup & Btrfs snapshots', { exact: true }).waitFor();
+    await page.getByText(/Point Hyper Backup or Btrfs snapshots at your original photos folder and encrypted database backups folder—never at the live PostgreSQL database directory while Frameleaf is running\./).waitFor();
+    await page.goto('about:blank');
+    await page.goto(base + '/frameleaf-manager/#page=backups');
+    await page.getByRole('heading', { name: 'Database backups', exact: true }).waitFor();
+    await page.getByText('Hyper Backup & Synology snapshots', { exact: true }).waitFor();
+    await page.getByText(/These encrypted database snapshots are safe to copy off-NAS with Synology Hyper Backup or Btrfs snapshots\. Avoid backing up live PostgreSQL data files directly\./).waitFor();
+    await page.evaluate(() => { location.hash = '#page=services'; });
+    await page.getByRole('heading', { name: 'Services', exact: true }).waitFor();
+    await page.goto('about:blank');
+    await page.goto(base + '/frameleaf-manager/#page=unknown');
+    await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+    await page.goto('about:blank');
+    await page.goto(base + '/frameleaf-manager/');
+    await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+
     // Server Backup full lifecycle: Cloud link, storage location, folder browser, key, escrow, run/stop, restore, takeover, purge/keep, disconnect
     await page.getByRole('navigation').getByRole('button', { name: 'Server backup', exact: true }).click();
     await page.getByRole('button', { name: 'Connect Frameleaf Cloud', exact: true }).click();
@@ -244,6 +264,7 @@ let base;
     await page.getByRole('navigation').getByRole('button', { name: 'Storage', exact: true }).click();
     await page.getByText('Faster drive available: /volume2', { exact: true }).waitFor();
     await page.getByText('/volume1/old-photos', { exact: true }).waitFor();
+    await page.getByText('Synology Hyper Backup & Btrfs snapshots', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Move thumbnails', exact: true }).click();
     await page.getByRole('button', { name: 'Review thumbnail move', exact: true }).click();
     await page.getByText(/400 files · 128 MB to copy/).waitFor();
@@ -333,6 +354,7 @@ let base;
 
     // Database backups: unlock, protected badge, delete non-protected checkpoint, restore review with thumbnailFallback
     await page.getByRole('navigation').getByRole('button', { name: 'Database backups', exact: true }).click();
+    await page.getByText('Hyper Backup & Synology snapshots', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Unlock with recovery key', exact: true }).click();
     await page.getByLabel('Recovery key', { exact: true }).fill('fixture recovery key');
     await page.getByRole('button', { name: 'Unlock', exact: true }).click();
@@ -444,11 +466,29 @@ let base;
     assert.equal(calls.find(c => c.endpoint === 'dsm-setup').dsmToken, 'fixture-dsm-csrf');
     assert(calls.filter(c => c.endpoint !== 'dsm-setup').every(c => c.dsmToken === undefined), 'DSM tokens must never reach Manager');
     assert(!calls.some(c => c.endpoint === 'claim'), 'The browser must claim only through the DSM administrator helper');
+    // Same-origin parent window readiness & reconnect postMessage signaling
+    const waitFrameMessage = expectedType => page.evaluate(targetType => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${targetType}`)), 5000);
+      const frame = document.createElement('iframe');
+      const onMessage = event => {
+        if (event.origin === location.origin && event.data?.type === targetType) {
+          clearTimeout(timer);
+          window.removeEventListener('message', onMessage);
+          frame.remove();
+          resolve(event.data.type);
+        }
+      };
+      window.addEventListener('message', onMessage);
+      frame.src = '/frameleaf-manager/';
+      document.body.appendChild(frame);
+    }), expectedType);
+    assert.equal(await waitFrameMessage('frameleaf:manager-ready'), 'frameleaf:manager-ready');
     unavailable = true;
+    assert.equal(await waitFrameMessage('frameleaf:manager-reconnecting'), 'frameleaf:manager-reconnecting');
     await page.reload();
     await page.getByText('Manager unavailable: fixture offline', { exact: true }).waitFor();
     assert.equal(await page.locator('#connection').textContent(), 'Manager unavailable');
     assert.deepEqual(errors, []);
-    console.log('PASS: native UI authentication, all views including Server backup, Storage moves, External folders, Database backup deletion, Photo app import, existing server adoption, escaped API values, responsive layout and sign out.');
+    console.log('PASS: native UI authentication, deep-link hash routing, parent postMessage signaling, Synology backup guidance, all views including Server backup, Storage moves, External folders, Database backup deletion, Photo app import, existing server adoption, escaped API values, responsive layout and sign out.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => server.close());

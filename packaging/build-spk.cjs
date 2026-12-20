@@ -105,6 +105,11 @@ async function buildSpk(manifestFile, sdkUi, output, version, verification = {})
       fs.copyFileSync(iconFile, path.join(payload, 'ui/images', iconName));
     }
     copyRegularTree(path.join(source, 'texts'), path.join(payload, 'ui/texts'));
+    const helptocFile = path.resolve(source, 'helptoc');
+    assert(fs.lstatSync(helptocFile).isFile() && fs.realpathSync(helptocFile) === helptocFile,
+      'Help TOC asset must be a regular file without symlinks: helptoc');
+    fs.copyFileSync(helptocFile, path.join(payload, 'ui/helptoc'));
+    copyRegularTree(path.join(source, 'help'), path.join(payload, 'ui/help'));
     for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) fs.copyFileSync(path.join(__dirname, '..', name), path.join(stage, name));
     const compose = fs.readFileSync(path.join(source, 'compose.yaml.in'), 'utf8').replace('@MANAGER_REF@', manifest.image);
     assert(!/@[A-Z_]+@/.test(compose));
