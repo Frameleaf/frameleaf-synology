@@ -48,7 +48,7 @@ async function buildSpk(manifestFile, sdkUi, output, version, verification = {})
     fs.mkdirSync(stage); fs.mkdirSync(path.join(payload, 'ui/images'), { recursive: true });
     fs.mkdirSync(path.join(payload, 'project'));
     for (const name of ['config', 'FrameleafManager.js', 'style.css']) fs.copyFileSync(path.join(sdkUi, name), path.join(payload, 'ui', name));
-    for (const name of ['index.html', 'app.js', 'style.css', 'assets/frameleaf-app-icon.svg', 'assets/frameleaf-logo-light.svg']) {
+    for (const name of ['index.html', 'manager-helpers.js', 'app.js', 'style.css', 'assets/frameleaf-app-icon.svg', 'assets/frameleaf-logo-light.svg']) {
       const file = path.resolve(__dirname, '../ui', name);
       assert(fs.lstatSync(file).isFile() && fs.realpathSync(file) === file, 'UI assets must be regular files without symlinks');
       const target = path.join(payload, 'manager-ui', name);

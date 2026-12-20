@@ -1,6 +1,7 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const H = window.FrameleafManagerHelpers;
 const state = {
   page: 'Overview',
   dashboard: null,
@@ -20,6 +21,11 @@ const state = {
   inlinePickers: {},
   sbSnapshotBrowser: null,
   photoAppInspect: null,
+  drives: null,
+  thumbMove: null,
+  freshRetry: null,
+  containerEditor: null,
+  rollbackReview: null,
 };
 function resetSessionState() {
   state.csrf = '';
@@ -36,6 +42,11 @@ function resetSessionState() {
   state.inlinePickers = {};
   state.sbSnapshotBrowser = null;
   state.photoAppInspect = null;
+  state.drives = null;
+  state.thumbMove = null;
+  state.freshRetry = null;
+  state.containerEditor = null;
+  state.rollbackReview = null;
   state.requestKey = null;
   if ($('#dialog')?.open) $('#dialog').close();
 }
@@ -153,7 +164,7 @@ async function api(path, body, download = false) {
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     if (response.status === 401 && state.authenticated) { resetSessionState(); await boot(); }
-    const msg = error.code ? `${error.code.replaceAll('_', ' ')}${error.detail ? ` (${error.detail})` : ''}` : `Manager request failed (${response.status})`;
+    const msg = error.code ? H.readableError(error.code, error.detail) : `Manager request failed (${response.status})`;
     const err = new Error(msg);
     err.status = response.status; err.code = error.code || ''; err.detail = error.detail || '';
     throw err;
@@ -231,14 +242,30 @@ function operationsTable() {
       if (op.state === 'awaiting-review') {
         actions.push(button('Continue review', `photo-app-inspect:${op.id}`, true));
         actions.push(button('Cancel', `photo-app-cancel:${op.id}`, false, false, 'danger'));
-      } else if (op.state === 'running' && op.kind === 'move-library') {
+      } else if (op.state === 'running' && ['move-library', 'move-thumbnails'].includes(op.kind) && op.canStop !== false) {
         actions.push(button('Stop move', `stop-move:${op.id}`, false, false, 'danger'));
       } else if (['failed', 'interrupted'].includes(op.state)) {
-        actions.push(button('Retry', `resume:${op.id}`));
-        actions.push(button('Review cancellation', `cancel:${op.id}`));
+        if (op.error === 'import_bootstrap_credentials_required') {
+          actions.push(button('Enter password & retry', `resume-bootstrap:${op.id}`, true));
+        } else {
+          actions.push(button('Retry', `resume:${op.id}`));
+        }
+        if (op.canCancel !== false) {
+          actions.push(button('Review cancellation', `cancel:${op.id}`));
+        }
       }
-      const tone = op.state === 'done' || op.state === 'completed' ? 'ok' : op.state === 'running' || op.state === 'awaiting-review' ? 'warn' : op.state === 'failed' || op.state === 'interrupted' ? 'err' : 'muted';
-      return [esc(op.kind), esc(date(op.createdAt)), badge(op.state, tone), esc(op.error || op.step || 'Complete'), actions.join(' ')];
+      if (H.freshRetryable(op)) {
+        actions.push(button('Start fresh instead…', `fresh-retry:${op.id}`, true));
+      }
+      const tone = ['complete', 'done', 'completed'].includes(op.state)
+        ? 'ok'
+        : ['running', 'awaiting-review'].includes(op.state)
+          ? 'warn'
+          : ['failed', 'interrupted'].includes(op.state)
+            ? 'err'
+            : 'muted';
+      const stepText = op.error ? H.readableError(op.error) : (H.STEP_LABELS[op.step] || op.step || 'Complete');
+      return [esc(H.OPERATION_NAMES[op.kind] || op.kind), esc(date(op.createdAt)), badge(op.state, tone), esc(stepText), actions.join(' ')];
     }),
   );
 }
@@ -264,18 +291,26 @@ function serverBackupOverviewCard() {
   const sb = state.serverBackup;
   if (!sb || sb.state === 'unavailable') return '';
   const cloudLinked = !sb.cloud || sb.cloud.state === 'linked';
+  const needsLook = sb.state === 'on' && !sb.running && (sb.last?.state === 'failed' || H.checkNeedsLook(sb.check));
   const statusBadge = sb.running
-    ? badge(`${sb.running.kind === 'restore' ? 'Restoring' : 'Backing up'}…`, 'warn')
-    : sb.state === 'on'
-      ? badge('Active', 'ok')
-      : cloudLinked ? badge('Off', 'muted') : badge('Not connected', 'muted');
+    ? badge(sb.running.kind === 'restore' ? 'Restoring…' : sb.running.kind === 'verify' ? 'Checking backups…' : 'Backing up…', 'warn')
+    : needsLook
+      ? badge('Needs a look', 'warn')
+      : sb.state === 'on'
+        ? badge('Active', 'ok')
+        : cloudLinked ? badge('Off', 'muted') : badge('Not connected', 'muted');
+  const checkSummary = H.checkNeedsLook(sb.check) ? H.checkRow(sb.check, code => H.readableError(code), t => date(t)).title : '';
   const detail = sb.running
-    ? `${fmtSize(sb.running.bytes)}${sb.running.totalBytes ? ` of ${fmtSize(sb.running.totalBytes)}` : ''} · ${sb.running.files} files`
-    : sb.last
-      ? `Last backup: ${sb.last.state} (${date(sb.last.at)})${sb.next ? ` · Next: ${date(sb.next)}` : ''}`
-      : cloudLinked
-        ? 'Connected to Frameleaf Cloud. Choose folders and turn on automatic encrypted backups.'
-        : 'Back up folders on this Synology NAS to encrypted Frameleaf Cloud storage.';
+    ? (sb.running.kind === 'verify'
+        ? (sb.running.totalBytes ? `Checking backups · ${Math.min(100, Math.round((100 * sb.running.bytes) / sb.running.totalBytes))}% done` : 'Checking backups…')
+        : `${fmtSize(sb.running.bytes)}${sb.running.totalBytes ? ` of ${fmtSize(sb.running.totalBytes)}` : ''} · ${sb.running.files} files`)
+    : checkSummary
+      ? checkSummary
+      : sb.last
+        ? `Last backup: ${sb.last.state} (${date(sb.last.at)})${sb.next ? ` · Next: ${date(sb.next)}` : ''}`
+        : cloudLinked
+          ? 'Connected to Frameleaf Cloud. Choose folders and turn on automatic encrypted backups.'
+          : 'Back up folders on this Synology NAS to encrypted Frameleaf Cloud storage.';
   return panel('Server backup', `<div class="row">${statusBadge}<span class="grow">${esc(detail)}</span>${button('Open Server backup', 'page:Server backup')}</div>`);
 }
 
@@ -337,11 +372,18 @@ async function renderServerBackupPage() {
   // 1. Live progress panel when running
   if (sb.running) {
     const pct = sb.running.totalBytes > 0 ? Math.min(100, Math.round((100 * sb.running.bytes) / sb.running.totalBytes)) : 0;
-    const speed = sb.running.bytesPerSecond > 0 ? `${fmtSize(sb.running.bytesPerSecond)}/s` : 'Starting…';
-    html += panel(
-      sb.running.kind === 'restore' ? 'Restore in progress' : 'Server backup in progress',
-      `<div class="row">${badge('Running', 'warn')}<span>${esc(sb.running.trigger === 'schedule' ? 'Scheduled run' : 'Manual run')} · started ${esc(date(sb.running.startedAt))}</span><div class="grow"></div>${button('Stop', 'sb-stop', false, false, 'danger')}</div><div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div><p class="small muted">${esc(fmtSize(sb.running.bytes))}${sb.running.totalBytes ? ` of ${esc(fmtSize(sb.running.totalBytes))} (${pct}%)` : ''} · ${esc(sb.running.files)} files · ${esc(speed)} · ${esc(fmtEta(sb.running.secondsLeft))}</p>`,
-    );
+    if (sb.running.kind === 'verify') {
+      html += panel(
+        'Checking your backups',
+        `<div class="row">${badge('Checking', 'warn')}<span>${esc(sb.running.totalBytes ? `${pct}% done` : 'Getting ready…')} · started ${esc(date(sb.running.startedAt))}</span><div class="grow"></div>${button('Stop', 'sb-stop', false, false, 'danger')}</div>${sb.running.totalBytes ? `<div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>` : ''}<p class="small muted">Looking for anything missing or damaged. If a backup is due, it goes first.</p>`,
+      );
+    } else {
+      const speed = sb.running.bytesPerSecond > 0 ? `${fmtSize(sb.running.bytesPerSecond)}/s` : 'Starting…';
+      html += panel(
+        sb.running.kind === 'restore' ? 'Restore in progress' : 'Server backup in progress',
+        `<div class="row">${badge('Running', 'warn')}<span>${esc(sb.running.trigger === 'schedule' ? 'Scheduled run' : 'Manual run')} · started ${esc(date(sb.running.startedAt))}</span><div class="grow"></div>${button('Stop', 'sb-stop', false, false, 'danger')}</div><div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div><p class="small muted">${esc(fmtSize(sb.running.bytes))}${sb.running.totalBytes ? ` of ${esc(fmtSize(sb.running.totalBytes))} (${pct}%)` : ''} · ${esc(sb.running.files)} files · ${esc(speed)} · ${esc(fmtEta(sb.running.secondsLeft))}</p>`,
+      );
+    }
   }
 
   // 2. Purge hold warning
@@ -409,9 +451,20 @@ async function renderServerBackupPage() {
   const needsLocation = cloud && cloud.state === 'linked' && !cloud.locationId;
   const mediaRoot = state.dashboard?.installation?.mounts?.find(m => m.target === '/data')?.source;
   const mediaAlreadyAdded = mediaRoot && cfg.folders.includes(mediaRoot);
-  const statusSummary = `<div class="stat-grid"><div class="stat-card"><span>Status</span><strong>${sb.state === 'on' ? 'On' : 'Off'}</strong></div><div class="stat-card"><span>Last backup</span><strong>${sb.last ? esc(`${sb.last.state} · ${date(sb.last.at)}`) : 'Never'}</strong></div><div class="stat-card"><span>Next scheduled</span><strong>${sb.next ? esc(date(sb.next)) : 'Off'}</strong></div><div class="stat-card"><span>Snapshots</span><strong>${(sb.snapshots || []).length}</strong></div></div>${sb.last?.error ? notice('Last backup problem', sb.last.error.replaceAll('_', ' '), true) : ''}`;
+  const statusSummary = `<div class="stat-grid"><div class="stat-card"><span>Status</span><strong>${sb.state === 'on' ? 'On' : 'Off'}</strong></div><div class="stat-card"><span>Last backup</span><strong>${sb.last ? esc(`${sb.last.state} · ${date(sb.last.at)}`) : 'Never'}</strong></div><div class="stat-card"><span>Next scheduled</span><strong>${sb.next ? esc(date(sb.next)) : 'Off'}</strong></div><div class="stat-card"><span>Snapshots</span><strong>${(sb.snapshots || []).length}</strong></div></div>${sb.last?.error ? notice('Last backup problem', H.readableError(sb.last.error), true) : ''}`;
   const primaryActions = `<div class="actions space-top">${sb.state === 'on' ? `${button('Back up now', 'sb-run', true, !!sb.running || !linked || needsLocation)}${button('Turn off', 'sb-turn-off', false, !!sb.running)}` : button('Turn on Server Backup', 'sb-turn-on', true, !!sb.running || !linked || needsLocation || cfg.folders.length === 0)}${button('Edit schedule & retention', 'sb-settings-open', false, !!sb.running)}</div>`;
   html += panel('Backup status', statusSummary + primaryActions);
+
+  // 6b. Weekly & on-demand backup integrity check (FL-2028)
+  if (linked) {
+    const checking = sb.running?.kind === 'verify';
+    const checked = H.checkRow(sb.check, code => H.readableError(code), t => date(t));
+    const checkBtn = button(checking ? 'Checking…' : 'Check now', 'sb-check', false, !!sb.running || sb.state !== 'on' || !(sb.snapshots || []).length);
+    html += panel(
+      'Backup check',
+      `<div class="row">${badge(checked.tone === 'warning' ? 'Needs attention' : 'OK', checked.tone === 'warning' ? 'warn' : 'ok')}<div class="grow"><strong>${esc(checked.title)}</strong><p class="small muted">${esc(checked.detail)}</p></div>${checkBtn}</div>`,
+    );
+  }
 
   const folderRows = [
     ...(sb.folders || []).filter(f => f.kind === 'manager').map(f => [
@@ -440,7 +493,7 @@ async function renderServerBackupPage() {
   // 7. Schedule & retention overview
   html += panel(
     'Schedule, exclusions & retention',
-    `<dl class="kv"><dt>Daily start time</dt><dd>${esc(cfg.schedule.time)}${cfg.schedule.stop ? ` (stop at ${esc(cfg.schedule.stop)})` : ''}${cfg.timeZone ? ` · ${esc(cfg.timeZone)}` : ''}</dd><dt>Upload bandwidth limit</dt><dd>${cfg.limitMbps ? `${esc(cfg.limitMbps)} Mbps` : 'Unlimited'}</dd><dt>Retention</dt><dd>Keep last ${esc(cfg.retention.keepLast)}, ${esc(cfg.retention.keepDays)} daily, ${esc(cfg.retention.keepMonthly)} monthly</dd><dt>Exclusions</dt><dd class="mono">${esc(cfg.exclusions.join(', ') || 'None')}</dd></dl>`,
+    `<dl class="kv"><dt>Daily start time</dt><dd>${esc(cfg.schedule.time)}${cfg.schedule.stop ? ` (stop at ${esc(cfg.schedule.stop)})` : ''}${cfg.timeZone ? ` · ${esc(cfg.timeZone)}` : ''}</dd><dt>Weekly check</dt><dd>Every week, after Sunday’s backup, Manager checks that nothing is missing and reads back a sample.</dd><dt>Upload bandwidth limit</dt><dd>${cfg.limitMbps ? `${esc(cfg.limitMbps)} Mbps` : 'Unlimited'}</dd><dt>Retention</dt><dd>Keep last ${esc(cfg.retention.keepLast)}, ${esc(cfg.retention.keepDays)} daily, ${esc(cfg.retention.keepMonthly)} monthly</dd><dt>Exclusions</dt><dd class="mono">${esc(cfg.exclusions.join(', ') || 'None')}</dd></dl>`,
     button('Edit settings', 'sb-settings-open', false, !!sb.running),
   );
 
@@ -463,19 +516,24 @@ async function renderServerBackupPage() {
   // 9. Run History
   const runs = sb.runs || [];
   html += panel(
-    'Backup & restore history',
+    'Backup, check & restore history',
     runs.length
       ? table(
           ['Job', 'Trigger', 'Started', 'State', 'Details'],
           runs.map(r => {
             const tone = r.state === 'done' ? 'ok' : r.state === 'running' ? 'warn' : r.state === 'failed' ? 'err' : 'muted';
-            let summary = r.error ? r.error.replaceAll('_', ' ') : '';
+            let summary = r.error ? H.readableError(r.error) : '';
             if (r.outcome?.kind === 'backup') {
-              summary = `${r.outcome.files} files · ${fmtSize(r.outcome.storedBytes)} stored${r.outcome.problems ? ` · ${r.outcome.problems} warnings` : ''}${r.outcome.removed ? ` · ${r.outcome.removed} pruned` : ''}`;
+              summary = `${r.outcome.files} files · ${fmtSize(r.outcome.storedBytes)} stored${r.outcome.problems ? ` · ${r.outcome.problems} warnings` : ''}${r.outcome.removed ? ` · ${r.outcome.removed} pruned` : ''}${r.outcome.notThinned ? ' · older backups couldn’t be cleared out' : ''}`;
             } else if (r.outcome?.kind === 'restore') {
               summary = `${r.outcome.files} files · ${fmtSize(r.outcome.bytes)} restored${r.outcome.movedAside ? ` · ${r.outcome.movedAside} existing moved aside` : ''}`;
+            } else if (r.outcome?.kind === 'verify') {
+              summary = H.unsoundBackups(r.outcome)
+                ? `Check found a problem · ${H.checkFindings(r.outcome)}`
+                : `${r.outcome.snapshots === 1 ? 'Your backup is' : `All ${r.outcome.snapshots} backups are`} complete`;
             }
-            return [esc(r.kind), esc(r.trigger === 'schedule' ? 'Scheduled' : 'Manual'), esc(date(r.startedAt)), badge(r.state, tone), esc(summary || '—')];
+            const jobLabel = r.kind === 'verify' ? 'Check' : r.kind === 'restore' ? 'Restore' : 'Backup';
+            return [esc(jobLabel), esc(r.trigger === 'schedule' ? 'Scheduled' : 'Manual'), esc(date(r.startedAt)), badge(r.state, tone), esc(summary || '—')];
           }),
         )
       : '<p class="muted">No Server Backup runs recorded yet.</p>',
@@ -506,27 +564,45 @@ async function renderStoragePage() {
       api('storage-usage').catch(() => null),
       api('retained-databases').catch(() => []),
     ]);
-    const runningMove = (d.operations || []).find(op => op.kind === 'move-library' && op.state === 'running');
+    const drives = usage?.drives || state.drives?.drives || [];
+    const driveTag = folderPath => {
+      const hint = H.driveHint(folderPath, drives);
+      return hint ? `<small>${esc(hint.text)}</small>` : '';
+    };
+    const runningLibraryMove = (d.operations || []).find(op => op.kind === 'move-library' && op.state === 'running' && op.canStop !== false);
+    const runningThumbMove = (d.operations || []).find(op => op.kind === 'move-thumbnails' && op.state === 'running' && op.canStop !== false);
     if (usage) {
       const thumbMissing = usage.thumbnails?.missing === true;
       const dbSuggest = usage.suggestions?.database?.status === 'found' ? `Faster drive available: ${usage.suggestions.database.drive.path}` : '';
       const thumbSuggest = usage.suggestions?.thumbs?.status === 'found' ? `Faster drive available: ${usage.suggestions.thumbs.drive.path}` : '';
+      const thumbNote = thumbMissing
+        ? 'Frameleaf can’t start without this drive. Put thumbnails back with your photos to rebuild them; developed versions, restorations and creator pictures on the missing drive can’t be made again.'
+        : usage.thumbnails?.own
+          ? 'If this drive fails, Frameleaf can make new thumbnails from your photos, but not developed versions, restorations and creator pictures kept with them.'
+          : '';
+      const mediaPath = usage.media?.path || install.mounts?.[0]?.source;
+      const thumbPath = usage.thumbnails?.path || 'With photos';
+      const dbPath = install.databasePath || usage.database?.path;
       const rows = [
         [
           'Photos & videos',
-          `<span class="mono">${esc(usage.media?.path || install.mounts?.[0]?.source)}</span>`,
+          `<span class="mono">${esc(mediaPath)}</span>${driveTag(mediaPath)}`,
           esc(usage.media?.bytes !== null && usage.media?.bytes !== undefined ? fmtSize(usage.media.bytes) : 'Unavailable'),
-          runningMove ? button('Stop move', `stop-move:${runningMove.id}`, false, false, 'danger') : button('Move library', 'storage-move-library'),
+          runningLibraryMove ? button('Stop move', `stop-move:${runningLibraryMove.id}`, false, false, 'danger') : button('Move library', 'storage-move-library'),
         ],
         [
           'Thumbnails',
-          `<span class="mono">${esc(usage.thumbnails?.path || 'With photos')}</span>${usage.thumbnails?.own ? ' ' + badge('Own folder', 'ok') : ' ' + badge('With photos', 'muted')}${thumbMissing ? ' ' + badge('Drive missing', 'err') : ''}${thumbSuggest ? `<small>${esc(thumbSuggest)}</small>` : ''}`,
+          `<span class="mono">${esc(thumbPath)}</span>${usage.thumbnails?.own ? ' ' + badge('Own folder', 'ok') : ' ' + badge('With photos', 'muted')}${thumbMissing ? ' ' + badge('Drive missing', 'err') : ''}${driveTag(usage.thumbnails?.path)}${thumbSuggest ? `<small>${esc(thumbSuggest)}</small>` : ''}${thumbNote ? `<small>${esc(thumbNote)}</small>` : ''}`,
           esc(usage.thumbnails?.bytes !== null && usage.thumbnails?.bytes !== undefined ? `${fmtSize(usage.thumbnails.bytes)}${usage.thumbnails.files !== null ? ` (${usage.thumbnails.files} files)` : ''}` : 'Measuring…'),
-          thumbMissing ? button('Put thumbnails back with photos', 'storage-thumbs-home', true) : button('Move thumbnails', 'storage-move-thumbs'),
+          runningThumbMove
+            ? button('Stop move', `stop-move:${runningThumbMove.id}`, false, false, 'danger')
+            : thumbMissing
+              ? button('Put thumbnails back with photos', 'storage-thumbs-home', true)
+              : button('Move thumbnails', 'storage-move-thumbs'),
         ],
         [
           'Database',
-          `<span class="mono">${esc(install.databasePath || usage.database?.path)}</span>${dbSuggest ? `<small>${esc(dbSuggest)}</small>` : ''}`,
+          `<span class="mono">${esc(dbPath)}</span>${driveTag(dbPath)}${dbSuggest ? `<small>${esc(dbSuggest)}</small>` : ''}`,
           esc(usage.database?.bytes !== null && usage.database?.bytes !== undefined ? fmtSize(usage.database.bytes) : 'Unavailable'),
           button('Move database', 'storage-move-db'),
         ],
@@ -543,7 +619,16 @@ async function renderStoragePage() {
       );
     }
     if ((d.retainedMedia || []).length) {
-      html += notice('Retained library folders', d.retainedMedia.map(m => m.previous || m.path || JSON.stringify(m)).join('\n'), true);
+      html += panel(
+        'Retained original library copies',
+        table(
+          ['Original folder (retained)', 'Switched to'],
+          d.retainedMedia.map(m => [
+            `<span class="mono">${esc(m.source || m.previous || m.path || '')}</span>`,
+            `<span class="mono">${esc(m.destination || 'Current folder')}</span>`,
+          ]),
+        ) + '<p class="small muted small-top">New writes go to the current folder. Do not switch back to an old copy without another verified move or complete restore.</p>',
+      );
     }
   } else {
     html += notice('Database storage', `Detected database parent: ${d.databaseStorage?.suggestedPath || 'Unavailable'}`);
@@ -570,14 +655,26 @@ async function render() {
         : `<p>Create a new library, add an existing Docker Frameleaf server, import an Immich, Noodle Gallery, or other photo app library, or restore an encrypted database backup.</p><div class="space-top">${button('Library setup', 'page:Library setup', true)}</div>`,
     );
     if (!install) body = existingServerPanel() + awaitingPhotoAppPanel() + body;
+    const unhealthy = (d.services || []).filter(s => !s.running || s.health === 'unhealthy');
+    if (install && unhealthy.length) {
+      body += notice('Services need attention', `${unhealthy.map(s => `${s.service} (${!s.running ? 'stopped' : 'not answering'})`).join(', ')}. Inspect Services for logs and controls.`, true);
+    }
+    if (d.rollback?.check?.state === 'attention') {
+      const targetVersion = String(d.rollback.to || d.rollback.previous || '').replace(/^frameleaf-v?/, '');
+      body += `<div class="notice warning"><div class="grow"><strong>Something looks different since the update</strong><p>${esc(H.libraryCheckSummary(d.rollback.check.findings))} Going back to ${esc(targetVersion)} is available on Updates.</p><div class="actions small-top">${button('Open Updates', 'page:Updates', true)}</div></div></div>`;
+    }
     if (d.librarySetup && !d.onboardingFinished) {
       body += notice('Library preparation', `Current phase: ${d.librarySetup.phase || 'Unavailable'}. Setup finishes only when the server confirms readiness.`);
+    }
+    const regen = H.regenerationPresentation(d.librarySetup?.regeneration);
+    if (regen) {
+      body += notice(regen.label, regen.detail, regen.attention);
     }
     if ((d.otherWriters || []).length) {
       body += notice('Other containers writing to library folders', d.otherWriters.map(w => typeof w === 'string' ? w : `${w.name || w.container || 'Container'}: ${w.path || w.source || ''}`).join(', '), true);
     }
     if (d.autoUpdateFailure) {
-      body += notice('Automatic update could not start', `${(d.autoUpdateFailure.code || '').replaceAll('_', ' ')} (${date(d.autoUpdateFailure.at)})`, true);
+      body += notice('Automatic update could not start', `${H.readableError(d.autoUpdateFailure.code)} (${date(d.autoUpdateFailure.at)})`, true);
     }
     if (d.importedGallery?.counts) {
       const c = d.importedGallery.counts;
@@ -585,10 +682,11 @@ async function render() {
       body += notice('Noodle Gallery import summary', `Carried ${c.spaces ?? 0} spaces, ${c.members ?? 0} members, ${c.spacePhotos ?? 0} space photos, ${c.people ?? 0} people, ${c.favourites ?? 0} favourites, and ${c.pets ?? 0} pets.${skipped}`);
     }
     if ((d.retainedMedia || []).length) {
-      body += notice('Previous library folder retained', 'Your earlier media folder from a library move is still kept on disk. Inspect Storage for details.');
+      body += notice('Previous library folder retained', d.retainedMedia.map(m => `${m.source || m.previous || ''} → ${m.destination || 'current folder'}`).join('; ') + '. Inspect Storage for details.');
     }
     body += serverBackupOverviewCard();
-    body += panel('Processing', `<p><strong>${esc(processor(d.host?.acceleration))}</strong></p><p class="small muted">${hasGpu(d.host?.acceleration) ? 'Detected on this server.' : 'No supported graphics card detected.'}${install?.ml ? (hasGpu(d.host?.acceleration) ? ' Machine learning uses it.' : ' Machine learning runs on the CPU.') : ''}</p>`);
+    const hostInfo = H.hostOf(d.host);
+    body += panel('Processing', `<p><strong>${esc(processor(d.host?.acceleration))}</strong></p><p class="small muted">${hasGpu(d.host?.acceleration) ? 'Detected on this server.' : 'No supported graphics card detected.'}${install?.ml ? (hasGpu(d.host?.acceleration) ? ' Machine learning uses it.' : ' Machine learning runs on the CPU.') : ''}${hostInfo ? ` (${hostInfo.cores} cores · ${hostInfo.memoryGb} GB memory)` : ''}</p>`);
     const others = (d.installations || []).filter(item => !item.current);
     if (others.length) {
       body += panel('Other libraries on this server', table(['Library', 'Status', 'Open', 'Manager'], others.map(item => [esc(item.name), item.running ? 'Running' : 'Stopped', item.appPort ? link(localLink(state.dashboard.appUrl, item.appPort), `Port ${item.appPort}`) : 'Unavailable', link(localLink(item.managerUrl), 'Open Manager')])));
@@ -599,8 +697,10 @@ async function render() {
   if (state.page === 'Library setup') {
     if (install) {
       const setup = d.librarySetup;
+      const regen = H.regenerationPresentation(setup?.regeneration);
       body = panel('Your library', `<p>Open the library to complete its administrator and processing setup. Follow the native app's server-link flow.</p><div class="actions space-top">${button('Open library', 'open-library', true, !d.appUrl)}${button('Refresh preparation', 'retry-setup')}${button('Finish setup', 'finish-setup', true, !setup?.canFinish)}${d.onboardingFinished ? '' : button('Skip setup', 'skip-setup')}</div>`)
         + notice('Library preparation', `Current phase: ${setup?.phase || 'Unavailable'}`)
+        + (regen ? notice(regen.label, regen.detail, regen.attention) : '')
         + panel('Your details', `<form data-form="profile">${field('First name', 'firstName', d.profile?.firstName, 'text', 'required maxlength="80"')}${field('Last name', 'lastName', d.profile?.lastName, 'text', 'maxlength="80"')}${field('Email', 'email', d.profile?.email, 'email', 'required')}${select('Frameleaf account', 'account', [['local', 'Keep these details locally'], ['existing', 'I have a Frameleaf account'], ['create', 'Create a Frameleaf account']], d.profile?.account || 'local')}<button class="btn primary" type="submit">Save details</button></form>`);
     } else {
       const releases = await api('releases');
@@ -659,14 +759,23 @@ async function render() {
   if (state.page === 'Updates') {
     const releases = await api('releases');
     const auto = d.autoUpdate !== false;
-    const rollback = d.rollback?.available
-      ? panel('Go back to previous release', `<p>Previous release: ${esc(d.rollback.previous)}. Available until ${esc(date(d.rollback.until))}.</p><div class="actions space-top">${button('Review rollback', 'review-rollback')}</div>`)
+    const rb = d.rollback;
+    const rbTarget = rb?.to || rb?.previous || '';
+    const rbAvailable = Boolean(rb && (rb.to || rb.available));
+    const rbAttention = rbAvailable && rb.check?.state === 'attention';
+    const rollbackLead = rbAttention
+      ? `<div class="notice warning"><div class="grow"><strong>Something looks different since the update</strong><p>${esc(H.libraryCheckSummary(rb.check.findings))} You can go back to ${esc(rbTarget.replace(/^frameleaf-v?/, ''))} until ${esc(date(rb.until))}.</p><div class="actions small-top">${button('Review rollback', 'review-rollback', true)}</div></div></div>`
       : '';
-    body = notice('Current release', install?.release || 'No library installed')
-      + (d.autoUpdateFailure ? notice('Last automatic update check failed', `${(d.autoUpdateFailure.code || '').replaceAll('_', ' ')} (${date(d.autoUpdateFailure.at)})`, true) : '')
+    const rollback = rbAvailable && !rbAttention
+      ? panel('Go back to previous release', `<p>Previous release: ${esc(rbTarget)}. Available until ${esc(date(rb.until))}.${rb.check?.state === 'ok' ? ' Post-update library check passed.' : ''}</p><div class="actions space-top">${button('Review rollback', 'review-rollback')}</div>`)
+      : '';
+    const latestNotes = releases[0]?.notes ? `<div class="release-notes">${esc(releases[0].notes)}</div>` : '';
+    body = rollbackLead
+      + panel('Current release', `<div class="row"><strong class="grow">${esc(install?.release || 'No library installed')}</strong>${button('Check now', 'refresh')}</div>${latestNotes}`)
+      + (d.autoUpdateFailure ? notice('Last automatic update check failed', `${H.readableError(d.autoUpdateFailure.code)} (${date(d.autoUpdateFailure.at)})`, true) : '')
       + panel('Automatic updates', `<p>${auto ? 'Automatic updates are enabled.' : 'Automatic updates are disabled.'}</p><div class="actions space-top">${button(auto ? 'Disable automatic updates' : 'Enable automatic updates', `auto-update:${auto ? 'false' : 'true'}`, false, !install)}</div>`)
       + rollback
-      + panel('Eligible releases', releases.length ? table(['Release', 'Published', 'Action'], releases.map(release => [esc(release.tag), esc(date(release.publishedAt)), button('Review update', `update:${release.tag}`, false, !install || install.release === release.tag)])) : '<p>No eligible application releases are currently offered.</p>');
+      + panel('Eligible releases', releases.length ? table(['Release', 'Published', 'Action'], releases.map(release => [esc(release.tag) + (release.notes ? `<small>${esc(release.notes.split('\n')[0].slice(0, 110))}</small>` : ''), esc(date(release.publishedAt)), button('Review update', `update:${release.tag}`, false, !install || install.release === release.tag)])) : '<p>No eligible application releases are currently offered.</p>');
   }
 
   if (state.page === 'Activity') {
@@ -680,6 +789,11 @@ async function render() {
   }
 
   $('#content').innerHTML = `<div class="page-head"><h1>${esc(state.page)}</h1></div>${body}`;
+  if (state.page === 'Storage' && state.freshRetry) {
+    const retry = state.freshRetry;
+    state.freshRetry = null;
+    await openThumbMoveReview(retry.root, !!retry.exact, true, retry.from || '');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -706,16 +820,37 @@ async function setup(kind, preselectedId = '') {
     return;
   }
   const mediaChoices = (d.storageRoots || []).map(path => [path, path]);
+  if (kind === 'install') {
+    state.drives = await api('drives').catch(() => null);
+  }
+  const dbSuggestion = state.drives?.database?.status === 'found' ? ` Suggested fast drive: ${state.drives.database.drive.path}.` : '';
+  const thumbsSuggestion = state.drives?.thumbs?.status === 'found' ? ` Suggested fast drive: ${state.drives.thumbs.drive.path}.` : '';
+  let sourceReviewHtml = '';
+  if (kind === 'import' && discovered.sources[0]) {
+    const rev = await api('source-review', { sourceId: discovered.sources[0].id }).catch(() => null);
+    if (rev?.backup) {
+      sourceReviewHtml = notice(
+        'Source database backup',
+        rev.backup.action === 'reuse'
+          ? `Reuses verified backup ${rev.backup.name} (${date(rev.backup.takenAt)}).`
+          : 'Manager will create a fresh verified database backup before importing.',
+      );
+    }
+  }
   const galleryPreview = kind === 'import'
-    ? discovered.sources.filter(s => s.gallery?.counts).map(s => {
-        const c = s.gallery.counts;
-        const skipped = s.gallery.notImported?.length ? ` Not imported: ${s.gallery.notImported.join(', ')}.` : '';
-        return notice(`${s.product} preview (${s.project || s.id.slice(0, 12)})`, `Will carry ${c.spaces ?? 0} spaces, ${c.members ?? 0} members, ${c.spacePhotos ?? 0} space photos, ${c.people ?? 0} people, ${c.favourites ?? 0} favourites, and ${c.pets ?? 0} pets.${skipped}`);
+    ? discovered.sources.filter(s => s.gallery).map(s => {
+        if (s.gallery.readable === false) {
+          return notice(`${s.product || 'Noodle Gallery'} preview`, 'Could not read Noodle Gallery extras right now. Your Immich-compatible library can still be checked again.', true);
+        }
+        const c = s.gallery.counts || {};
+        const skipped = s.gallery.notImported?.length ? ` Stays behind: ${s.gallery.notImported.join(', ')}.` : '';
+        const spaceList = (s.gallery.spaces || []).slice(0, 4).map(sp => `${sp.name} (${sp.members} members, ${sp.photos} photos)`).join('; ');
+        return notice(`${s.product} preview (${s.project || s.id.slice(0, 12)})`, `Comes across: ${c.spaces ?? 0} spaces, ${c.members ?? 0} members, ${c.spacePhotos ?? 0} space photos, ${c.people ?? 0} people, ${c.favourites ?? 0} favourites, and ${c.pets ?? 0} pets.${spaceList ? ` Spaces: ${spaceList}.` : ''}${skipped}`);
       }).join('')
     : '';
   dialog(
     kind === 'import' ? 'Import an Immich library' : 'Create a new library',
-    `<form data-form="review" data-kind="${kind}">${field('Library name', 'name', 'My library', 'text', 'required maxlength="120"')}${select('Release', 'tag', releases.map(r => [r.tag, r.tag]))}${kind === 'import' ? select('Source installation', 'sourceId', discovered.sources.map(s => [s.id, `${s.product || 'Immich'} · ${s.project || s.id.slice(0, 12)} · ${s.version}`])) : select('Media folder', 'mediaPath', mediaChoices)}${pathField('Database parent folder', 'databaseRoot', d.databaseStorage?.suggestedPath, 'required')}${kind === 'install' ? pathField('Thumbnails folder (optional)', 'thumbnailsPath', '', 'placeholder="Leave blank to keep thumbnails with photos"', 'Put thumbnails on a faster SSD volume if available.') : ''}${field('Library web port', 'port', String(d.suggestedPort ?? 2283), 'number', 'required min="1024" max="65535"')}${select('Machine learning', 'ml', [['true', 'Enabled'], ['false', 'Disabled']], hasGpu(d.host?.acceleration) ? 'true' : 'false')}<p class="small muted">Processing: ${esc(processor(d.host?.acceleration))}</p>${galleryPreview}${notice('Preserve original storage', 'Manager creates a fresh PostgreSQL 19 directory. Imported media stays in place. The review checks the source, release, disk paths, backup and service cutover before installation.')}<button class="btn primary" type="submit">Review installation</button></form>`,
+    `<form data-form="review" data-kind="${kind}">${field('Library name', 'name', 'My library', 'text', 'required maxlength="120"')}${select('Release', 'tag', releases.map(r => [r.tag, r.tag]))}${kind === 'import' ? select('Source installation', 'sourceId', discovered.sources.map(s => [s.id, `${s.product || 'Immich'} · ${s.project || s.id.slice(0, 12)} · ${s.version}`])) : select('Media folder', 'mediaPath', mediaChoices)}${pathField('Database parent folder', 'databaseRoot', d.databaseStorage?.suggestedPath, 'required', dbSuggestion ? dbSuggestion.trim() : '')}${kind === 'install' ? pathField('Thumbnails folder (optional)', 'thumbnailsPath', '', 'placeholder="Leave blank to keep thumbnails with photos"', `Put thumbnails on a faster SSD volume if available.${thumbsSuggestion} If this drive fails, Frameleaf can make new thumbnails from your photos, but not developed versions, restorations and creator pictures kept with them.`) : ''}${field('Library web port', 'port', String(d.suggestedPort ?? 2283), 'number', 'required min="1024" max="65535"')}${select('Machine learning', 'ml', [['true', 'Enabled'], ['false', 'Disabled']], hasGpu(d.host?.acceleration) ? 'true' : 'false')}<p class="small muted">Processing: ${esc(processor(d.host?.acceleration))}</p>${sourceReviewHtml}${galleryPreview}${notice('Preserve original storage', 'Manager creates a fresh PostgreSQL 19 directory. Imported media stays in place. The review checks the source, release, disk paths, backup and service cutover before installation.')}<button class="btn primary" type="submit">Review installation</button></form>`,
   );
 }
 
@@ -879,6 +1014,245 @@ async function openExternalFoldersDialog() {
 }
 
 // ---------------------------------------------------------------------------
+// Thumbnail Move Review (Copy vs Start Fresh, FL-2152 / FL-2191)
+// ---------------------------------------------------------------------------
+async function openThumbMoveReview(root, exact, fresh, from = '') {
+  const payload = { root, ...(exact ? { exact: true } : {}), ...(fresh ? { fresh: true } : {}) };
+  const review = await api('review-thumbnail-move', payload);
+  state.thumbMove = { root, exact: !!exact, fresh: !!fresh, from, review };
+  state.pendingReview = { action: 'move-thumbnails', id: review.id };
+  state.requestKey = crypto.randomUUID();
+
+  let measured = '';
+  if (review.fresh) {
+    const copied = review.files ? `${Number(review.files).toLocaleString()} ${review.files === 1 ? 'file' : 'files'} · ${fmtSize(review.bytes)} to copy` : 'Nothing to copy';
+    measured = review.assets == null ? copied : `${copied} · ${Number(review.assets).toLocaleString()} thumbnails to make again`;
+  } else if (review.same) {
+    measured = `${Number(review.files || 0).toLocaleString()} files already here · nothing to copy`;
+  } else {
+    measured = `${Number(review.files || 0).toLocaleString()} files · ${fmtSize(review.bytes)} to copy`;
+  }
+
+  const notes = review.fresh
+    ? [
+        'Frameleaf is unavailable while Manager copies and checks the files it can’t make again, such as versions developed in another app, restorations and creator pictures. Nothing is switched until every one is checked.',
+        'Frameleaf then makes new thumbnails from your photos in the background. Until each one is made, its photo shows a placeholder. On a large library this can take many hours.',
+        'Your current thumbnails folder is kept as it is. Keep it until the new thumbnails are made and you have checked that your photos look right.',
+      ]
+    : review.same
+      ? [
+          'Frameleaf restarts, which takes about a minute. Nothing is copied: these are the thumbnails you already have, reached at this folder.',
+          'If thumbnails are ever missing from this folder, Frameleaf can make them again from your photos.',
+        ]
+      : [
+          'Frameleaf is unavailable until the copy finishes. Uploads and background work pause first.',
+          'Manager checks every copy before switching. If that drive ever fails, Frameleaf can make new thumbnails from your photos, but not the other files kept with them: versions developed in another app, restorations and creator pictures. Include this folder in your backups.',
+        ];
+
+  const modeChoices = !review.same
+    ? `<div class="choice-grid" role="radiogroup" aria-label="How to move thumbnails">
+        <label class="choice-card ${!review.fresh ? 'checked' : ''}"><input type="radio" name="thumb-move-mode" value="copy" ${!review.fresh ? 'checked' : ''}><div><strong>Copy thumbnails</strong><small>Every thumbnail is ready as soon as Frameleaf starts.</small></div></label>
+        <label class="choice-card ${review.fresh ? 'checked' : ''}"><input type="radio" name="thumb-move-mode" value="fresh" ${review.fresh ? 'checked' : ''}><div><strong>Start fresh</strong><small>Frameleaf makes new thumbnails from your photos. Only files it can’t make again are copied.</small></div></label>
+      </div>`
+    : '';
+
+  const warnings = [
+    review.missingFiles
+      ? notice('Files on another drive', `${Number(review.missingFiles).toLocaleString()} of the files in your thumbnails folder aren’t in this one: they are on another drive. Frameleaf can make missing thumbnails again, but not versions developed in another app, restorations or creator pictures.`, true)
+      : '',
+    review.networkShare
+      ? notice('Network share', 'This is a network share. Thumbnails load more slowly from one, and Frameleaf can’t start while it is offline.', true)
+      : '',
+  ].join('');
+
+  dialog(
+    'Review thumbnail move',
+    `<dl class="kv">${from ? `<dt>Current folder</dt><dd class="mono">${esc(from)}</dd>` : ''}<dt>New folder</dt><dd class="mono">${esc(root)}</dd><dt>Measured</dt><dd><strong>${esc(measured)}</strong></dd></dl>${modeChoices}${warnings}<div class="small-top">${notes.map(n => `<p class="small muted">${esc(n)}</p>`).join('')}</div><label class="row small-top"><input id="review-confirm" type="checkbox">I have reviewed storage, downtime and recovery.</label><div class="actions space-top">${button(review.fresh ? 'Start fresh' : 'Confirm and continue', `apply:move-thumbnails:${review.id}`, true, true)}</div>`,
+    true,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Rollback Confirmation Sheet (FL-973)
+// ---------------------------------------------------------------------------
+async function openRollbackSheet() {
+  const review = await api('review-rollback', {});
+  state.rollbackReview = review;
+  state.requestKey = crypto.randomUUID();
+  const targetVer = String(review.to || review.previous || '').replace(/^frameleaf-v?/, '');
+  const at = review.updatedAt ? date(review.updatedAt) : 'before the update';
+  const since = review.since;
+  const lost = [];
+  if (!since) {
+    lost.push('Anything added or changed in Frameleaf since the update');
+  } else {
+    if (since.uploads) lost.push(`${Number(since.uploads).toLocaleString()} ${since.uploads === 1 ? 'photo or video' : 'photos and videos'} uploaded since the update: files stay on disk, and Library care can re-add them`);
+    if (since.libraryFiles) lost.push(`${Number(since.libraryFiles).toLocaleString()} ${since.libraryFiles === 1 ? 'file' : 'files'} from your folders: re-added at the next folder scan`);
+    if (since.albums || since.names) {
+      const made = [since.albums && `${since.albums} album(s) made`, since.names && `${since.names} face name(s) given`].filter(Boolean);
+      lost.push(`${made.join(' and ')} since the update`);
+    }
+    if (!lost.length) lost.push('Nothing was added since the update');
+  }
+  dialog(
+    `Go back to Frameleaf ${targetVer || 'previous release'}?`,
+    `<h3>What goes back</h3><ul class="rollback-list"><li>Frameleaf ${esc(targetVer || review.to || '')}, as it was before the update</li><li>Your settings and database as they were at ${esc(at)}</li></ul><h3 class="small-top">What stays</h3><ul class="rollback-list"><li>Every photo and video file, including new ones</li><li>Your drives and folders</li></ul><h3 class="small-top">Done since the update, which will be undone</h3><ul class="rollback-list">${lost.map(line => `<li>${esc(line)}</li>`).join('')}</ul><p class="small muted small-top">Frameleaf is closed for about 5 minutes while this happens.</p><div class="field small-top"><label for="rollback-confirm-input">Type <strong>go back</strong> to confirm</label><input id="rollback-confirm-input" type="text" autocomplete="off" spellcheck="false" placeholder="go back"></div><div class="actions space-top">${button(`Go back to ${targetVer || 'previous release'}`, `apply-rollback:${review.id}`, true, true)}</div>`,
+    true,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Structured Container Settings Dialog (FL-1476 / FL-2131 / Manager 1.3.24)
+// ---------------------------------------------------------------------------
+async function openContainerSettingsDialog(initialTab = 'frameleaf-server') {
+  const { services, stack, outside } = await api('container-settings');
+  const read = map => Object.fromEntries(H.CONTAINERS.map(c => [c.id, H.fromApi(map?.[c.id])]));
+  state.containerEditor = {
+    tab: initialTab,
+    saved: read(services),
+    draft: read(services),
+    outside: Object.fromEntries(Object.entries(outside || {}).map(([id, o]) => [id, H.fromApi(o)])),
+    stack: stack || null,
+    rawMode: false,
+    rawText: JSON.stringify(services ?? {}, null, 2),
+    query: '',
+    customName: '',
+    customValue: '',
+  };
+  state.requestKey = crypto.randomUUID();
+  renderContainerSettingsDialog();
+}
+
+function csSerializeDraft(ed) {
+  const result = {};
+  for (const c of H.CONTAINERS) {
+    const out = H.toApi(ed.draft[c.id]);
+    if (Object.keys(out).length) result[c.id] = out;
+  }
+  return result;
+}
+function csIsDirty(ed) {
+  return JSON.stringify(csSerializeDraft({ draft: ed.draft })) !== JSON.stringify(csSerializeDraft({ draft: ed.saved }));
+}
+function csHasInvalid(ed) {
+  return H.CONTAINERS.some(c => {
+    const cur = ed.draft[c.id];
+    const envBad = cur.environment.some(([name, value]) => H.valueIssue(name, value, cur.environment) || ['invalid', 'reserved'].includes(H.nameStatus(name, c.id).status));
+    const mountBad = cur.mounts.some((m, i) => H.mountIssue(m, cur.mounts.filter((_, j) => j !== i)));
+    return envBad || mountBad;
+  });
+}
+
+function renderContainerSettingsDialog() {
+  const ed = state.containerEditor;
+  if (!ed) return;
+  const tab = ed.tab;
+  const cur = ed.draft[tab];
+  const host = H.hostOf(state.dashboard?.host);
+  const outsideDraft = ed.outside[tab];
+  const hasOutside = outsideDraft && (outsideDraft.environment.length || outsideDraft.mounts.length);
+  const dirty = csIsDirty(ed);
+  const invalid = !ed.rawMode && csHasInvalid(ed);
+
+  const tabsHtml = `<div class="tab-bar" role="tablist">${H.CONTAINERS.map(c => `<button type="button" class="tab-btn ${tab === c.id ? 'active' : ''}" role="tab" aria-selected="${tab === c.id}" data-cs-tab="${esc(c.id)}">${esc(c.label)}</button>`).join('')}<div class="grow"></div><button type="button" class="btn" data-cs-toggle-raw="1">${ed.rawMode ? 'Guided editor' : 'Raw JSON'}</button></div>`;
+
+  let bodyHtml = tabsHtml;
+  if (hasOutside) {
+    bodyHtml += `<div class="notice warning"><div class="grow"><strong>Changed outside Manager</strong><p>This container has settings modified directly in Docker/Container Manager. Adopt them into Manager so future updates keep them.</p><div class="actions small-top"><button type="button" class="btn" data-cs-adopt-outside="1">Adopt into draft</button></div></div></div>`;
+  }
+
+  if (ed.rawMode) {
+    bodyHtml += `<form data-form="containers"><p class="small muted">Edit raw JSON overrides per service: <code>frameleaf-server</code>, <code>frameleaf-machine-learning</code>, and <code>database</code>.</p>${textarea('Settings (JSON)', 'services', ed.rawText)}<div class="actions space-top"><button class="btn primary" type="submit">Apply settings</button>${button('External folders', 'external-folders')}</div></form>`;
+  } else {
+    // Hardware suggestions
+    const valueNow = name => cur.environment.find(([n]) => n === name)?.[1];
+    const suggestions = H.suggestionsFor(host, tab).filter(s => valueNow(s.name) !== s.value);
+    if (suggestions.length) {
+      bodyHtml += `<div class="notice"><div class="grow"><strong>Suggestions for this server</strong>${suggestions.map(s => `<div class="row small-top"><span class="grow"><code>${esc(s.name)}</code> = <strong>${esc(s.shown)}</strong> — ${esc(s.reason)}</span><button type="button" class="btn" data-cs-apply-suggestion="${esc(s.name)}" data-cs-value="${esc(s.value)}">Apply</button></div>`).join('')}</div></div>`;
+    }
+
+    // Current environment rows
+    const envRows = cur.environment.map(([name, value], i) => {
+      const status = H.nameStatus(name, tab);
+      const entry = status.entry;
+      const issue = H.valueIssue(name, value, cur.environment);
+      let control = '';
+      if (entry?.type === 'switch') {
+        control = `<select data-cs-env="${i}"><option value="true" ${value === 'true' ? 'selected' : ''}>On (true)</option><option value="false" ${value !== 'true' ? 'selected' : ''}>Off (false)</option></select>`;
+      } else if (entry?.type === 'choice') {
+        const opts = entry.options.includes(value) ? entry.options : [...entry.options, value];
+        control = `<select data-cs-env="${i}">${opts.map(o => `<option value="${esc(o)}" ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+      } else if (entry?.type === 'number' && entry.unit) {
+        const shownVal = /^\d+(\.\d+)?$/.test(value) ? String(Number(value) / entry.unit) : value;
+        control = `<div class="row"><input type="text" data-cs-env="${i}" data-cs-unit="${entry.unit}" value="${esc(shownVal)}" style="width:110px"><span class="small muted">${esc(entry.suffix || '')}</span></div>`;
+      } else {
+        control = `<input type="text" data-cs-env="${i}" value="${esc(value)}" placeholder="${esc(entry?.placeholder || '')}">`;
+      }
+      const note = issue ? `<span class="field-err">${esc(issue)}</span>` : (status.status !== 'known' && status.message ? `<small>${esc(status.message)}</small>` : (entry?.about ? `<small>${esc(entry.about)}</small>` : ''));
+      return [
+        `<strong>${esc(entry?.label || name)}</strong><small class="mono">${esc(name)}</small>`,
+        `${control}${note}`,
+        `<button type="button" class="btn danger" data-cs-env-remove="${i}">Remove</button>`,
+      ];
+    });
+    bodyHtml += `<h3>Environment settings</h3><div class="small-top">${envRows.length ? table(['Setting', 'Value', ''], envRows) : '<p class="small muted">No custom environment settings for this service yet.</p>'}</div>`;
+
+    // Add setting search + catalog + ON_ANOTHER_PAGE
+    const q = ed.query.trim().toLowerCase();
+    const existingNames = new Set(cur.environment.map(([n]) => n));
+    const offered = H.CATALOG.filter(e => e.in.includes(tab) && !existingNames.has(e.name) && (!q || `${e.label} ${e.name} ${e.about} ${H.GROUPS[e.group] || ''}`.toLowerCase().includes(q)));
+    const elsewhere = H.ON_ANOTHER_PAGE.filter(e => e.in === tab && (!q || `${e.label} ${e.names.join(' ')} ${e.about}`.toLowerCase().includes(q)));
+    const catalogItems = offered.slice(0, 14).map(e => `<button type="button" class="catalog-item" data-cs-add-known="${esc(e.name)}"><span><strong>${esc(e.label)}</strong> <code class="mono">${esc(e.name)}</code><small>${esc(e.about || `Default: ${e.default}`)}</small></span><span class="badge muted">${esc(H.GROUPS[e.group] || e.group)}</span></button>`).join('');
+    const elsewhereItems = elsewhere.map(e => `<button type="button" class="catalog-item" data-cs-leave="${esc(e.page)}"><span><strong>${esc(e.label)}</strong> <code class="mono">${esc(e.names[0])}</code><small>${esc(e.about)}</small></span><span class="badge">${esc(e.page)}</span></button>`).join('');
+
+    const customStatus = ed.customName ? H.nameStatus(ed.customName.trim(), tab) : null;
+    const customBlocked = !ed.customName.trim() || ['invalid', 'reserved', 'elsewhere'].includes(customStatus?.status) || existingNames.has(ed.customName.trim());
+    const customHint = customStatus && customStatus.status !== 'known'
+      ? `<div class="row small-top"><span class="small muted grow">${esc(existingNames.has(ed.customName.trim()) ? `${ed.customName.trim()} is already set.` : customStatus.message)}</span>${(customStatus.entry || customStatus.suggestion) && customStatus.status !== 'elsewhere' ? `<button type="button" class="btn" data-cs-use-name="${esc((customStatus.entry || customStatus.suggestion).name)}">Use ${esc((customStatus.entry || customStatus.suggestion).name)}</button>` : ''}${customStatus.page ? `<button type="button" class="btn" data-cs-leave="${esc(customStatus.page)}">Open ${esc(customStatus.page)}</button>` : ''}</div>`
+      : '';
+
+    bodyHtml += `<details class="small-top" ${ed.query || ed.customName ? 'open' : ''}><summary class="small blue">Add a setting</summary><div class="small-top"><input type="text" id="cs-search" placeholder="Search settings (e.g. FRAMELEAF_LOCAL_URL, UPLOAD_LOCATION, iCloud)…" value="${esc(ed.query)}"></div><div class="catalog-list">${catalogItems}${elsewhereItems ? `<div class="browser-row muted"><strong>On another page</strong></div>${elsewhereItems}` : ''}${!catalogItems && !elsewhereItems ? `<div class="browser-row muted">No listed setting matches “${esc(ed.query)}”. You can add a custom variable below.</div>` : ''}</div><div class="split small-top"><input type="text" id="cs-custom-name" placeholder="CUSTOM_VARIABLE" value="${esc(ed.customName)}"><div class="input-row"><input type="text" id="cs-custom-value" placeholder="Value" value="${esc(ed.customValue)}"><button type="button" class="btn" data-cs-add-custom="1" ${customBlocked ? 'disabled' : ''}>Add</button></div></div>${customHint}</details>`;
+
+    // Extra folders (mounts) with purpose
+    const mountRows = cur.mounts.map((m, i) => {
+      const mErr = H.mountIssue(m, cur.mounts.filter((_, j) => j !== i));
+      const purposeSelect = tab === 'frameleaf-server'
+        ? `<select data-cs-mount-purpose="${i}">${Object.entries(H.PURPOSES).map(([k, label]) => `<option value="${esc(k)}" ${m.purpose === k ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select>`
+        : esc(H.PURPOSES[m.purpose] || 'Folder');
+      return [
+        `<span class="mono">${esc(m.source)}</span>${mErr ? `<span class="field-err">${esc(mErr)}</span>` : ''}`,
+        `<span class="mono">${esc(m.target)}</span>`,
+        purposeSelect,
+        `<label class="row"><input type="checkbox" data-cs-mount-ro="${i}" ${m.readOnly ? 'checked' : ''}>RO</label>`,
+        `<button type="button" class="btn danger" data-cs-mount-remove="${i}">Remove</button>`,
+      ];
+    });
+    bodyHtml += `<h3 class="space-top">Extra folders</h3><div class="small-top">${mountRows.length ? table(['Host folder', 'Container path', 'Purpose', 'Access', ''], mountRows) : '<p class="small muted">No extra folders configured for this service.</p>'}</div>`;
+
+    // Resource limits
+    bodyHtml += `<div class="split space-top">${field('Memory limit (e.g. 4g, 2048m)', 'cs_memory', cur.memory, 'text', 'data-cs-memory="1" placeholder="No limit"')}${field('CPU limit (e.g. 2)', 'cs_cpus', cur.cpus, 'number', 'data-cs-cpus="1" min="0.5" max="64" step="0.5" placeholder="No limit"')}</div>`;
+
+    // Managed settings
+    const managed = H.managerView(ed.stack?.[tab], ed.saved[tab], tab);
+    if (managed.length) {
+      bodyHtml += `<details class="small-top"><summary class="small muted">Managed by Manager (${managed.length})</summary><div class="small-top">${table(['Variable', 'Value', 'Note'], managed.map(m => [
+        `<span class="mono">${esc(m.name)}</span>`,
+        `<span class="mono">${esc(m.value)}</span>`,
+        `${esc(m.why)}${m.change?.page ? ` <button type="button" class="btn" data-cs-leave="${esc(m.change.page)}">Open ${esc(m.change.page)}</button>` : ''}${m.change?.override ? ` <button type="button" class="btn" data-cs-add-known="${esc(m.change.override)}">Override</button>` : ''}`,
+      ]))}</div></details>`;
+    }
+
+    bodyHtml += `<div class="actions space-top"><button type="button" class="btn primary" data-cs-save="1" ${invalid || !dirty ? 'disabled' : ''}>Apply settings</button>${button('External folders', 'external-folders')}</div>`;
+  }
+
+  if (ed.stack) {
+    bodyHtml += `<details class="small-top"><summary class="small muted">View rendered Compose stack</summary><pre class="review-json small-top">${esc(typeof ed.stack === 'string' ? ed.stack : JSON.stringify(ed.stack, null, 2))}</pre></details>`;
+  }
+
+  dialog('Container settings', bodyHtml, true);
+}
+
+// ---------------------------------------------------------------------------
 // Action Dispatcher
 // ---------------------------------------------------------------------------
 async function saveSbSettings(nextSettings) {
@@ -886,7 +1260,7 @@ async function saveSbSettings(nextSettings) {
 }
 
 async function action(value) {
-  if (value === 'close-dialog') { $('#dialog').close(); return; }
+  if (value === 'close-dialog') { state.containerEditor = null; state.thumbMove = null; state.rollbackReview = null; $('#dialog').close(); return; }
   if (value.startsWith('page:')) { state.page = value.slice(5); await render(); return; }
   if (value === 'refresh') { await refresh(); return; }
   if (value === 'open-library') {
@@ -932,9 +1306,31 @@ async function action(value) {
     toast('Troubleshooting report downloaded.'); return;
   }
   if (value.startsWith('auto-update:')) { await api('auto-update', { enabled: value.slice(12) === 'true' }); await refresh(); toast('Automatic update preference saved.'); return; }
-  if (value === 'review-rollback') { reviewed('Review rollback', await api('review-rollback', {}), 'rollback'); return; }
+  if (value === 'review-rollback') { await openRollbackSheet(); return; }
+  if (value.startsWith('apply-rollback:')) {
+    const typed = ($('#rollback-confirm-input')?.value || '').trim().toLowerCase();
+    if (typed !== 'go back') throw new Error('Type "go back" to confirm rollback');
+    await api('rollback', { id: value.slice(15), key: state.requestKey });
+    state.rollbackReview = null;
+    $('#dialog').close(); state.page = 'Activity'; await refresh(); return;
+  }
   if (value.startsWith('logs:')) { const logs = await api('logs', { id: value.slice(5) }); dialog('Service log', `<pre class="log">${esc(logs.logs)}</pre>`, true); return; }
   if (value.startsWith('resume:')) { await api('resume', { id: value.slice(7) }); await refresh(); return; }
+  if (value.startsWith('resume-bootstrap:')) {
+    const opId = value.slice(17);
+    dialog('Re-enter administrator credentials', `<form data-form="resume-bootstrap" data-operation="${esc(opId)}"><p class="small muted">Enter the initial administrator details to resume this import.</p>${field('Administrator name', 'name', state.dashboard?.administrator?.name || '', 'text', 'required maxlength="200"')}${field('Administrator email', 'email', '', 'email', 'required maxlength="254"')}${field('Administrator password', 'password', '', 'password', 'required minlength="8" maxlength="72" autocomplete="new-password"')}<button class="btn primary" type="submit">Resume import</button></form>`);
+    return;
+  }
+  if (value.startsWith('fresh-retry:')) {
+    const opId = value.slice(12);
+    const op = (state.dashboard?.operations || []).find(item => item.id === opId);
+    if (!op?.thumbnailMove) throw new Error('Thumbnail move details are unavailable');
+    if (op.state !== 'complete') await api('recover', { id: op.id });
+    state.freshRetry = { root: op.thumbnailMove.root, exact: !!op.thumbnailMove.exact, from: op.thumbnailMove.from || '' };
+    state.page = 'Storage';
+    await refresh();
+    return;
+  }
   if (value.startsWith('cancel:')) { dialog('Review cancellation', `<p>Manager will determine whether cancellation is safe. Once replacement software may have written media, manual recovery can be required.</p><div class="space-top">${button('Request cancellation', `recover:${value.slice(7)}`, true)}</div>`); return; }
   if (value.startsWith('recover:')) { await api('recover', { id: value.slice(8) }); $('#dialog').close(); await refresh(); return; }
   if (value.startsWith('stop-move:')) { await api('stop-move', { id: value.slice(10) }); toast('Stop requested for library move.'); await refresh(); return; }
@@ -977,7 +1373,11 @@ async function action(value) {
     return;
   }
   if (value === 'storage-move-thumbs') {
-    dialog('Move thumbnails folder', `<form data-form="storage-move-thumbs">${pathField('Destination folder', 'root', defaultBrowseStart(), 'required', 'Choose a folder on a faster SSD volume. Photos stay where they are.')}<label class="inline-check"><input type="checkbox" name="exact" checked>Put thumbnails directly inside this folder</label><button class="btn primary" type="submit">Review thumbnail move</button></form>`);
+    dialog(
+      'Move thumbnails folder',
+      `<form data-form="storage-move-thumbs">${pathField('Destination folder', 'root', defaultBrowseStart(), 'required', 'Choose a folder on a faster SSD volume. Photos stay where they are.')}<label class="inline-check"><input type="checkbox" name="exact" checked>Put thumbnails directly inside this folder</label><div class="choice-grid" role="radiogroup" aria-label="How to move thumbnails"><label class="choice-card checked"><input type="radio" name="fresh" value="false" checked><div><strong>Copy thumbnails</strong><small>Every thumbnail is ready as soon as Frameleaf starts.</small></div></label><label class="choice-card"><input type="radio" name="fresh" value="true"><div><strong>Start fresh</strong><small>Frameleaf makes new thumbnails from your photos. Only files it can’t make again are copied.</small></div></label></div><button class="btn primary" type="submit">Review thumbnail move</button></form>`,
+      true,
+    );
     return;
   }
   if (value === 'storage-thumbs-home') { reviewed('Review thumbnails return', await api('review-thumbnails-home', {}), 'thumbnails-home'); return; }
@@ -1085,6 +1485,7 @@ async function action(value) {
   }
   if (value === 'sb-turn-off') { await api('server-backup-turn-off', {}); toast('Server Backup turned off.'); await render(); return; }
   if (value === 'sb-run') { await api('server-backup-run', {}); toast('Server backup started.'); await render(); return; }
+  if (value === 'sb-check') { await api('server-backup-check', {}); toast('Backup check started.'); await render(); return; }
   if (value === 'sb-stop') { await api('server-backup-stop', {}); toast('Stop requested for Server Backup.'); await render(); return; }
   if (value.startsWith('sb-browse:')) { await renderSnapshotBrowserDialog(value.slice(10), []); return; }
   if (value.startsWith('sb-contents:')) { await openSnapshotContentsDialog(value.slice(12)); return; }
@@ -1106,14 +1507,7 @@ async function action(value) {
   }
   if (value.startsWith('source-settings:')) { sourceSettings(value.slice(16), await api('source-settings', { sourceId: value.slice(16) })); return; }
   if (value.startsWith('source-reset:')) { sourceSettings(value.slice(13), await api('source-settings', { sourceId: value.slice(13), settings: null })); toast('Using the settings from your Immich installation.'); return; }
-  if (value === 'containers') {
-    const { services, stack, outside } = await api('container-settings');
-    const outsideNames = Array.isArray(outside) ? outside : Object.keys(outside || {});
-    const outsideBanner = outsideNames.length ? notice('Containers changed outside Manager', `Modified outside Manager: ${outsideNames.join(', ')}. Saving settings reapplies Manager’s configuration.`, true) : '';
-    const stackBlock = stack ? `<details class="small-top"><summary class="small muted">View rendered Compose stack</summary><pre class="review-json small-top">${esc(typeof stack === 'string' ? stack : JSON.stringify(stack, null, 2))}</pre></details>` : '';
-    dialog('Container settings', `${outsideBanner}<form data-form="containers"><p>Extra environment, folders, memory and CPU limits per service: <code>frameleaf-server</code>, <code>frameleaf-machine-learning</code> and <code>database</code>. Manager keeps its own folders and database settings.</p>${textarea('Settings (JSON)', 'services', JSON.stringify(services ?? {}, null, 2))}<div class="actions space-top"><button class="btn primary" type="submit">Apply settings</button>${button('External folders', 'external-folders')}</div></form>${stackBlock}`, true);
-    state.requestKey = crypto.randomUUID(); return;
-  }
+  if (value === 'containers') { await openContainerSettingsDialog(); return; }
   if (value === 'external-folders') { await openExternalFoldersDialog(); return; }
   if (value.startsWith('ext-folder-remove:')) {
     const idx = Number(value.slice(18));
@@ -1190,7 +1584,15 @@ async function submit(form) {
     reviewed('Review library move', await api('review-move', { root: input.root.trim() }), 'move-library'); return;
   }
   if (kind === 'storage-move-thumbs') {
-    reviewed('Review thumbnail move', await api('review-thumbnail-move', { root: input.root.trim(), exact: !!form.elements.exact?.checked }), 'move-thumbnails'); return;
+    await openThumbMoveReview(input.root.trim(), !!form.elements.exact?.checked, input.fresh === 'true');
+    return;
+  }
+  if (kind === 'resume-bootstrap') {
+    const name = input.name.trim(), email = input.email.trim(), password = input.password ?? '';
+    const passBytes = new TextEncoder().encode(password).length;
+    if (password.length < 8 || passBytes > 72 || password.includes('\0')) throw new Error('Administrator password must be 8 to 72 bytes');
+    await api('resume', { id: form.dataset.operation, bootstrap: { name, email, password } });
+    form.reset(); $('#dialog').close(); await refresh(); return;
   }
   if (kind === 'storage-move-db') {
     reviewed('Review database move', await api('review-database-move', { databaseRoot: input.databaseRoot.trim() }), 'move-database'); return;
@@ -1382,6 +1784,93 @@ document.addEventListener('click', event => {
     void run(() => renderSnapshotBrowserDialog(state.sbSnapshotBrowser.snapshot, [...state.sbSnapshotBrowser.path, sbInto.dataset.sbBrowseInto]), sbInto);
     return;
   }
+  const ed = state.containerEditor;
+  if (ed) {
+    const csTab = event.target.closest('[data-cs-tab]');
+    if (csTab) { ed.tab = csTab.dataset.csTab; ed.query = ''; ed.customName = ''; ed.customValue = ''; renderContainerSettingsDialog(); return; }
+    if (event.target.closest('[data-cs-toggle-raw]')) {
+      if (!ed.rawMode) ed.rawText = JSON.stringify(csSerializeDraft(ed), null, 2);
+      ed.rawMode = !ed.rawMode;
+      renderContainerSettingsDialog(); return;
+    }
+    if (event.target.closest('[data-cs-adopt-outside]')) {
+      const out = ed.outside[ed.tab];
+      if (out) {
+        const cur = ed.draft[ed.tab];
+        for (const [k, v] of out.environment) {
+          const idx = cur.environment.findIndex(([n]) => n === k);
+          if (idx === -1) cur.environment.push([k, v]);
+          else cur.environment[idx] = [k, v];
+        }
+        for (const m of out.mounts) {
+          if (!cur.mounts.some(x => x.target === m.target)) cur.mounts.push({ ...m });
+        }
+        delete ed.outside[ed.tab];
+        renderContainerSettingsDialog();
+      }
+      return;
+    }
+    const csSuggest = event.target.closest('[data-cs-apply-suggestion]');
+    if (csSuggest) {
+      const name = csSuggest.dataset.csApplySuggestion, val = csSuggest.dataset.csValue;
+      const cur = ed.draft[ed.tab];
+      const idx = cur.environment.findIndex(([n]) => n === name);
+      if (idx === -1) cur.environment.push([name, val]);
+      else cur.environment[idx] = [name, val];
+      renderContainerSettingsDialog(); return;
+    }
+    const csKnown = event.target.closest('[data-cs-add-known]');
+    if (csKnown) {
+      const name = csKnown.dataset.csAddKnown;
+      const entry = H.catalogEntry(name);
+      const cur = ed.draft[ed.tab];
+      if (!cur.environment.some(([n]) => n === name)) {
+        const def = entry?.type === 'switch' ? entry.default : entry?.type === 'choice' ? (entry.options[0] || '') : entry?.type === 'number' && /^\d+$/.test(entry.default) ? String(Number(entry.default) * (entry.unit || 1)) : '';
+        cur.environment.push([name, def]);
+      }
+      ed.query = '';
+      renderContainerSettingsDialog(); return;
+    }
+    const csUseName = event.target.closest('[data-cs-use-name]');
+    if (csUseName) { ed.customName = csUseName.dataset.csUseName; renderContainerSettingsDialog(); return; }
+    if (event.target.closest('[data-cs-add-custom]')) {
+      const name = ed.customName.trim(), val = ed.customValue;
+      if (name && !ed.draft[ed.tab].environment.some(([n]) => n === name)) {
+        ed.draft[ed.tab].environment.push([name, val]);
+        ed.customName = ''; ed.customValue = '';
+        renderContainerSettingsDialog();
+      }
+      return;
+    }
+    const csEnvRm = event.target.closest('[data-cs-env-remove]');
+    if (csEnvRm) { ed.draft[ed.tab].environment.splice(Number(csEnvRm.dataset.csEnvRemove), 1); renderContainerSettingsDialog(); return; }
+    const csMountRm = event.target.closest('[data-cs-mount-remove]');
+    if (csMountRm) { ed.draft[ed.tab].mounts.splice(Number(csMountRm.dataset.csMountRemove), 1); renderContainerSettingsDialog(); return; }
+    const csLeave = event.target.closest('[data-cs-leave]');
+    if (csLeave) {
+      const targetPage = csLeave.dataset.csLeave;
+      if (csIsDirty(ed)) {
+        dialog('Leave without saving?', `<p>Your changes to the container settings will be lost.</p><div class="actions space-top"><button type="button" class="btn" data-cs-keep-editing="1">Keep editing</button><button type="button" class="btn primary" data-cs-confirm-leave="${esc(targetPage)}">Open ${esc(targetPage)}</button></div>`);
+      } else {
+        state.containerEditor = null; $('#dialog').close(); state.page = targetPage; void run(() => render());
+      }
+      return;
+    }
+    if (event.target.closest('[data-cs-keep-editing]')) { renderContainerSettingsDialog(); return; }
+    const csConfirmLeave = event.target.closest('[data-cs-confirm-leave]');
+    if (csConfirmLeave) {
+      const targetPage = csConfirmLeave.dataset.csConfirmLeave;
+      state.containerEditor = null; $('#dialog').close(); state.page = targetPage; void run(() => render()); return;
+    }
+    const csSave = event.target.closest('[data-cs-save]');
+    if (csSave) {
+      void run(async () => {
+        await api('container-settings', { services: csSerializeDraft(ed), key: state.requestKey });
+        state.containerEditor = null; $('#dialog').close(); state.page = 'Activity'; await refresh();
+      }, csSave);
+      return;
+    }
+  }
   const control = event.target.closest('[data-action]');
   if (control) void run(() => action(control.dataset.action), control);
 });
@@ -1393,10 +1882,77 @@ document.addEventListener('submit', event => {
   }
 });
 
+document.addEventListener('input', event => {
+  if (event.target.id === 'rollback-confirm-input') {
+    const btn = $('#dialog [data-action^="apply-rollback:"]');
+    if (btn) btn.disabled = event.target.value.trim().toLowerCase() !== 'go back';
+    return;
+  }
+  const ed = state.containerEditor;
+  if (!ed || ed.rawMode) return;
+  if (event.target.id === 'cs-search') {
+    ed.query = event.target.value;
+    const pos = event.target.selectionStart;
+    renderContainerSettingsDialog();
+    const el = $('#cs-search');
+    if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    return;
+  }
+  if (event.target.id === 'cs-custom-name') {
+    ed.customName = event.target.value;
+    const pos = event.target.selectionStart;
+    renderContainerSettingsDialog();
+    const el = $('#cs-custom-name');
+    if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    return;
+  }
+  if (event.target.id === 'cs-custom-value') { ed.customValue = event.target.value; return; }
+  if (event.target.dataset.csMemory) { ed.draft[ed.tab].memory = event.target.value; const btn = $('[data-cs-save]'); if (btn) btn.disabled = csHasInvalid(ed) || !csIsDirty(ed); return; }
+  if (event.target.dataset.csCpus) { ed.draft[ed.tab].cpus = event.target.value; const btn = $('[data-cs-save]'); if (btn) btn.disabled = csHasInvalid(ed) || !csIsDirty(ed); return; }
+  if (event.target.dataset.csEnv !== undefined && event.target.tagName === 'INPUT') {
+    const idx = Number(event.target.dataset.csEnv);
+    const unit = Number(event.target.dataset.csUnit || 0);
+    const raw = event.target.value;
+    ed.draft[ed.tab].environment[idx][1] = unit && /^\d+(\.\d+)?$/.test(raw) ? String(Math.round(Number(raw) * unit)) : raw;
+    const btn = $('[data-cs-save]');
+    if (btn) btn.disabled = csHasInvalid(ed) || !csIsDirty(ed);
+  }
+});
+
 document.addEventListener('change', event => {
   if (event.target.id === 'review-confirm') {
     const applyBtn = $('#dialog [data-action^="apply:"]');
     if (applyBtn) applyBtn.disabled = !event.target.checked;
+  }
+  if (event.target.name === 'fresh' && event.target.form?.dataset.form === 'storage-move-thumbs') {
+    for (const card of event.target.form.querySelectorAll('.choice-card')) {
+      card.classList.toggle('checked', card.querySelector('input')?.checked);
+    }
+  }
+  if (event.target.name === 'thumb-move-mode' && state.thumbMove) {
+    const fresh = event.target.value === 'fresh';
+    if (fresh !== state.thumbMove.fresh) {
+      void run(() => openThumbMoveReview(state.thumbMove.root, state.thumbMove.exact, fresh, state.thumbMove.from));
+    }
+    return;
+  }
+  const ed = state.containerEditor;
+  if (ed && !ed.rawMode) {
+    if (event.target.dataset.csEnv !== undefined) {
+      const idx = Number(event.target.dataset.csEnv);
+      const unit = Number(event.target.dataset.csUnit || 0);
+      const raw = event.target.value;
+      ed.draft[ed.tab].environment[idx][1] = unit && /^\d+(\.\d+)?$/.test(raw) ? String(Math.round(Number(raw) * unit)) : raw;
+      renderContainerSettingsDialog(); return;
+    }
+    if (event.target.dataset.csMountPurpose !== undefined) {
+      ed.draft[ed.tab].mounts[Number(event.target.dataset.csMountPurpose)].purpose = event.target.value;
+      renderContainerSettingsDialog(); return;
+    }
+    if (event.target.dataset.csMountRo !== undefined) {
+      ed.draft[ed.tab].mounts[Number(event.target.dataset.csMountRo)].readOnly = event.target.checked;
+      renderContainerSettingsDialog(); return;
+    }
   }
   if (event.target.id === 'sb-restore-custom') {
     const custom = event.target.checked;
