@@ -1,0 +1,29 @@
+[FrameleafInstallComplete]
+Category: System
+Title: Frameleaf Manager installiert
+Subject: Frameleaf Manager auf %HOSTNAME% installiert
+Content: Frameleaf Manager wurde auf %HOSTNAME% (%DSM_VER%) installiert. Öffnen Sie Frameleaf Manager über das DSM-Hauptmenü, um die Administratoreinrichtung abzuschließen.
+
+[FrameleafUpgradeComplete]
+Category: System
+Title: Frameleaf Manager aktualisiert
+Subject: Frameleaf Manager auf %HOSTNAME% aktualisiert
+Content: Frameleaf Manager wurde auf %HOSTNAME% (%DSM_VER%) aktualisiert; Ihre Fotos, Datenbanken und Sicherungen wurden dabei beibehalten.
+
+[FrameleafServiceIssue]
+Category: Important
+Title: Frameleaf Manager erfordert Aufmerksamkeit
+Subject: Frameleaf Manager erfordert Aufmerksamkeit auf %HOSTNAME%
+Content: Frameleaf Manager hat auf %HOSTNAME% (%DSM_VER%) ein Problem mit der Speicher- oder Container-Verfügbarkeit erkannt. Öffnen Sie Frameleaf Manager in DSM, um Status und Diagnose zu überprüfen.
+
+[FrameleafBackupFailed]
+Category: Important
+Title: Frameleaf-Sicherung erfordert Aufmerksamkeit
+Subject: Frameleaf-Sicherung erfordert Aufmerksamkeit auf %HOSTNAME%
+Content: Eine geplante Frameleaf-Sicherung auf %HOSTNAME% (%DSM_VER%) wurde nicht abgeschlossen. Öffnen Sie Frameleaf Manager in DSM, um Sicherungsstatus und Protokolle zu prüfen.
+
+[FrameleafUpdateAvailable]
+Category: System
+Title: Frameleaf-Update verfügbar
+Subject: Frameleaf-Update für %HOSTNAME% verfügbar
+Content: Eine neue Frameleaf-Version ist für %HOSTNAME% (%DSM_VER%) verfügbar. Öffnen Sie Frameleaf Manager in DSM, um die Versionshinweise zu prüfen und zu aktualisieren.

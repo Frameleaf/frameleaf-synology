@@ -1,0 +1,15 @@
+[app]
+app_name = "Frameleaf Manager"
+app_desc = "Synology DSM 上で Frameleaf フォトライブラリをセットアップおよび管理します。"
+
+[notify]
+install_complete_title = "Frameleaf Manager をインストールしました"
+install_complete_msg = "Frameleaf Manager の準備が整いました。DSM メインメニューから開いて管理者セットアップを完了してください。"
+upgrade_complete_title = "Frameleaf Manager を更新しました"
+upgrade_complete_msg = "写真、データベース、バックアップを保持したまま Frameleaf Manager を更新しました。"
+service_issue_title = "Frameleaf Manager の確認が必要です"
+service_issue_msg = "Frameleaf Manager がストレージまたはコンテナの可用性に関する問題を検出しました。Frameleaf Manager を開いて確認してください。"
+backup_failed_title = "Frameleaf バックアップの確認が必要です"
+backup_failed_msg = "スケジュールされた Frameleaf バックアップが完了しませんでした。Frameleaf Manager を開いてバックアップ状況を確認してください。"
+update_available_title = "Frameleaf のアップデートが利用可能です"
+update_available_msg = "新しい Frameleaf リリースを Frameleaf Manager で確認できます。"

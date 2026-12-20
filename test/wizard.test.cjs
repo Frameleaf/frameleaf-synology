@@ -158,9 +158,14 @@ test('install_uifile.sh writes valid JSON to SYNOPKG_TEMP_LOGFILE with auto-dete
     assert.equal(steps[1].step_title, 'DSM connection');
 
     const byKey = collectSubitems(steps);
-    assert.equal(byKey.size, 9);
+    assert.equal(byKey.size, 10);
     assertStandardValidators(byKey);
 
+    assert.equal(byKey.get('wizard_primary_volume').defaultValue, '/volume2');
+    assert.deepEqual(byKey.get('wizard_primary_volume').store.data, [
+      ['/volume2', '/volume2'],
+      ['/volume10', '/volume10'],
+    ]);
     assert.equal(byKey.get('wizard_state').defaultValue, '/volume2/frameleaf/manager');
     assert.equal(byKey.get('wizard_media').defaultValue, '/volume2/frameleaf/media');
     assert.equal(byKey.get('wizard_databases').defaultValue, '/volume2/frameleaf/databases');
@@ -196,6 +201,10 @@ test('install_uifile.sh falls back cleanly when synoinfo.conf and volumes are mi
     const byKey = collectSubitems(steps);
     assertStandardValidators(byKey);
 
+    assert.equal(byKey.get('wizard_primary_volume').defaultValue, '/volume1');
+    assert.deepEqual(byKey.get('wizard_primary_volume').store.data, [
+      ['/volume1', '/volume1'],
+    ]);
     assert.equal(byKey.get('wizard_state').defaultValue, '/volume1/frameleaf/manager');
     assert.equal(byKey.get('wizard_media').defaultValue, '/volume1/frameleaf/media');
     assert.equal(byKey.get('wizard_databases').defaultValue, '/volume1/frameleaf/databases');
@@ -272,6 +281,81 @@ test('install_uifile.sh supports hostname/https_port fallback keys and rejects l
     byKey = collectSubitems(JSON.parse(fs.readFileSync(outAlt, 'utf8')));
     assert.equal(byKey.get('wizard_hostname').defaultValue, 'archive-box');
     assert.equal(byKey.get('wizard_dsm_port').defaultValue, '8443');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('install_uifile.sh detects multiple volumes in numeric order, ignores non-numeric and symlink entries, and emits combobox', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'frameleaf-wizard-multivol-'));
+  try {
+    const volRoot = path.join(dir, 'volumes');
+    fs.mkdirSync(volRoot);
+    fs.mkdirSync(path.join(volRoot, 'volume10'));
+    fs.mkdirSync(path.join(volRoot, 'volume2'));
+    fs.mkdirSync(path.join(volRoot, 'volume1'));
+    fs.mkdirSync(path.join(volRoot, 'volume1bak'));
+    const symlinkTarget = path.join(dir, 'symlink-target');
+    fs.mkdirSync(symlinkTarget);
+    fs.symlinkSync(symlinkTarget, path.join(volRoot, 'volume3'));
+
+    const missingSynoinfo = path.join(dir, 'missing-synoinfo.conf');
+    const outFile = path.join(dir, 'wizard.json');
+    const res = spawnSync(INSTALL_SCRIPT, [], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        SYNOPKG_TEMP_LOGFILE: outFile,
+        FRAMELEAF_VOLUME_ROOT: volRoot,
+        FRAMELEAF_SYNOINFO_FILE: missingSynoinfo,
+      },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout, '');
+
+    const steps = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+    assert.equal(steps.length, 2);
+    assert.equal(steps[0].step_title, 'Storage folders');
+    assert.equal(steps[0].items.length, 2);
+
+    const [comboItem, textItem] = steps[0].items;
+    assert.equal(comboItem.type, 'combobox');
+    assert.equal(textItem.type, 'textfield');
+    assert.equal(comboItem.subitems.length, 1);
+
+    const comboSub = comboItem.subitems[0];
+    assert.equal(comboSub.key, 'wizard_primary_volume');
+    assert.equal(comboSub.desc, 'Detected volumes');
+    assert.equal(comboSub.defaultValue, '/volume1');
+    assert.equal(comboSub.editable, false);
+    assert.equal(comboSub.mode, 'local');
+    assert.equal(comboSub.valueField, 'value');
+    assert.equal(comboSub.displayField, 'text');
+    assert.deepEqual(comboSub.store, {
+      xtype: 'arraystore',
+      fields: ['value', 'text'],
+      data: [
+        ['/volume1', '/volume1'],
+        ['/volume2', '/volume2'],
+        ['/volume10', '/volume10'],
+      ],
+    });
+
+    const detectedVols = comboSub.store.data.map(([value]) => value);
+    assert.deepEqual(detectedVols, ['/volume1', '/volume2', '/volume10']);
+
+    assert.match(textItem.desc, /Detected volumes: \/volume1, \/volume2, \/volume10\./);
+    assert.doesNotMatch(textItem.desc, /volume1bak/);
+    assert.doesNotMatch(textItem.desc, /volume3/);
+    assert.match(textItem.desc, /SSD\/NVMe/);
+
+    const byKey = collectSubitems(steps);
+    assert.equal(byKey.size, 10);
+    assertStandardValidators(byKey);
+    assert.equal(byKey.get('wizard_state').defaultValue, '/volume1/frameleaf/manager');
+    assert.equal(byKey.get('wizard_media').defaultValue, '/volume1/frameleaf/media');
+    assert.equal(byKey.get('wizard_databases').defaultValue, '/volume1/frameleaf/databases');
+    assert.equal(byKey.get('wizard_backups').defaultValue, '/volume1/frameleaf/backups');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

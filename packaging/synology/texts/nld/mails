@@ -1,0 +1,29 @@
+[FrameleafInstallComplete]
+Category: System
+Title: Frameleaf Manager geïnstalleerd
+Subject: Frameleaf Manager geïnstalleerd op %HOSTNAME%
+Content: Frameleaf Manager is geïnstalleerd op %HOSTNAME% (%DSM_VER%). Open Frameleaf Manager vanuit het DSM-hoofdmenu om de beheerdersconfiguratie te voltooien.
+
+[FrameleafUpgradeComplete]
+Category: System
+Title: Frameleaf Manager bijgewerkt
+Subject: Frameleaf Manager bijgewerkt op %HOSTNAME%
+Content: Frameleaf Manager is bijgewerkt op %HOSTNAME% (%DSM_VER%) met behoud van je foto's, databases en back-ups.
+
+[FrameleafServiceIssue]
+Category: Important
+Title: Frameleaf Manager vereist aandacht
+Subject: Frameleaf Manager vereist aandacht op %HOSTNAME%
+Content: Frameleaf Manager heeft een probleem met de beschikbaarheid van opslag of containers gedetecteerd op %HOSTNAME% (%DSM_VER%). Open Frameleaf Manager in DSM om status en diagnostiek te bekijken.
+
+[FrameleafBackupFailed]
+Category: Important
+Title: Frameleaf-back-up vereist aandacht
+Subject: Frameleaf-back-up vereist aandacht op %HOSTNAME%
+Content: Een geplande Frameleaf-back-up is niet voltooid op %HOSTNAME% (%DSM_VER%). Open Frameleaf Manager in DSM om de back-upstatus en logboeken te bekijken.
+
+[FrameleafUpdateAvailable]
+Category: System
+Title: Frameleaf-update beschikbaar
+Subject: Frameleaf-update beschikbaar op %HOSTNAME%
+Content: Er is een nieuwe Frameleaf-versie beschikbaar voor %HOSTNAME% (%DSM_VER%). Open Frameleaf Manager in DSM om de releaseopmerkingen te bekijken en bij te werken.

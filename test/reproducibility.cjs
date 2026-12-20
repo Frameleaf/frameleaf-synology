@@ -47,7 +47,10 @@ const run = (program, args) => {
  for(const expected of ['displayname="Frameleaf Manager"','support_url="https://frameleaf.app/help/"','report_url="https://frameleaf.app/help/"','helpurl="https://frameleaf.app/docs/nas/synology/"','precheckstartstop="yes"'])assert(info.includes(expected),`INFO missing ${expected}`);
  assert.match(info,/^extractsize="[1-9][0-9]*"$/m);
  for(const size of [16,24,32,48,64,72,256])assert.equal(fs.statSync(path.join(payload,`ui/images/icon_${size}.png`)).mode & 0o777,0o644);
- assert.equal(fs.statSync(path.join(payload,'ui/texts/enu/strings')).mode & 0o777,0o644);
+ for(const lang of ['enu','ger','fre','jpn','cht','chs','spn','nld']){
+  assert.equal(fs.statSync(path.join(payload,`ui/texts/${lang}/strings`)).mode & 0o777,0o644);
+  assert.equal(fs.statSync(path.join(payload,`ui/texts/${lang}/mails`)).mode & 0o777,0o644);
+ }
  assert.equal(fs.statSync(path.join(payload,'ui/helptoc')).mode & 0o777,0o644);
  const helptoc=JSON.parse(fs.readFileSync(path.join(payload,'ui/helptoc'),'utf8'));
  assert.equal(helptoc.app,'SYNO.SDS.App.FrameleafManager.Instance');
