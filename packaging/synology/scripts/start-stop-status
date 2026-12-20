@@ -46,7 +46,19 @@ case "${1:-}" in
     exit 0
     ;;
   prestop) exit 0 ;;
-  start|stop) exit 0 ;; # Synology's docker-project resource owns the Manager container lifecycle.
+  start)
+    # Synology's docker-project resource owns the Manager container lifecycle.
+    if command -v synosystemctl >/dev/null 2>&1; then
+      synosystemctl start pkg-FrameleafManager-notify.timer >/dev/null 2>&1 || true
+    fi
+    exit 0
+    ;;
+  stop)
+    if command -v synosystemctl >/dev/null 2>&1; then
+      synosystemctl stop pkg-FrameleafManager-notify.timer >/dev/null 2>&1 || true
+    fi
+    exit 0
+    ;;
   status) systemctl is-active --quiet pkgctl-FrameleafManager.service ;;
   *) exit 1 ;;
 esac

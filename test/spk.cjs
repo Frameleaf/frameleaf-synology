@@ -94,6 +94,14 @@ openssl req -new -newkey rsa:2048 -nodes -keyout /volume1/fixture-server.key -ou
 openssl x509 -req -in /volume1/fixture-server.csr -CA /volume1/unpack/payload/project/ca.crt -CAkey /volume1/unpack/payload/project/ca.key -set_serial 2 -days 1 -copy_extensions copy -out /volume1/fixture-server.crt 2>/dev/null
 openssl verify -CAfile /volume1/unpack/payload/project/ca.crt -verify_hostname nas.example -purpose sslserver /volume1/fixture-server.crt >/dev/null
 grep -qx 'UI_HOST=/var/packages/FrameleafManager/target/manager-ui' /volume1/unpack/payload/project/.env
+grep -qx 'LIBRARY_PORT=2283' /volume1/unpack/payload/project/retained.env
+grep -qx 'LIBRARY_PORT=2283' /volume1/unpack/payload/project/.env
+test "$(stat -c %a /volume1/unpack/payload/project/FrameleafManager.sc)" = 644
+grep -Fxq '[frameleaf-library]' /volume1/unpack/payload/project/FrameleafManager.sc
+grep -Fxq 'title="Frameleaf Photo Library"' /volume1/unpack/payload/project/FrameleafManager.sc
+grep -Fxq 'desc="Frameleaf photo library web and mobile access"' /volume1/unpack/payload/project/FrameleafManager.sc
+grep -Fxq 'port_forward="yes"' /volume1/unpack/payload/project/FrameleafManager.sc
+grep -Fxq 'dst.ports="2283/tcp"' /volume1/unpack/payload/project/FrameleafManager.sc
 # Every volume is mapped into Manager at its own path and named as its folder roots, for Server Backup.
 grep -qx 'FOLDER_ROOTS=/volume1' /volume1/unpack/payload/project/.env
 test "$(grep -c '        target: /volume1$' /volume1/unpack/payload/project/compose.yaml)" = 1
@@ -126,6 +134,9 @@ chmod 755 /volume1bak
 tls_before=$(sha256sum /volume1/unpack/payload/project/ca.crt /volume1/unpack/payload/project/ca.key)
 before=$(sha256sum /volume1/unpack/payload/project/.env)
 if wizard_manager_port=0 sh /volume1/unpack/scripts/preinst; then exit 1; fi
+if wizard_library_port=80 sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+if wizard_library_port=5001 sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+if wizard_library_port=9443 sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
 if wizard_media=/volume1/databases sh /volume1/unpack/scripts/preinst; then exit 1; fi
 ln -s /volume1/media /volume1/media-link
 if wizard_media=/volume1/media-link sh /volume1/unpack/scripts/preinst; then exit 1; fi
@@ -203,8 +214,13 @@ cp /volume1/unpack/payload/ui/config /tmp/multi-stage/ui/config
   export wizard_state=/volume1/manager-state wizard_media=/volume1/media wizard_databases=/volume1/databases wizard_backups=/volume1/backups
   export wizard_hostname=nas.example wizard_dsm_port=5001 wizard_manager_port=9443
   export wizard_additional_hosts='NAS.synology.me, 192.168.1.50, nas.example, nas.synology.me'
+  export wizard_library_port=2290
   sh /volume1/unpack/scripts/preinst
   grep -qx 'ADDITIONAL_HOSTS=nas.synology.me,192.168.1.50' /tmp/multi-stage/project/retained.env
+  grep -qx 'LIBRARY_PORT=2290' /tmp/multi-stage/project/retained.env
+  grep -qx 'LIBRARY_PORT=2290' /tmp/multi-stage/project/.env
+  test "$(stat -c %a /tmp/multi-stage/project/FrameleafManager.sc)" = 644
+  grep -Fxq 'dst.ports="2290/tcp"' /tmp/multi-stage/project/FrameleafManager.sc
   grep -qx 'ALLOWED_ORIGINS=https://nas.example:5001,https://nas.synology.me:5001,https://192.168.1.50:5001' /tmp/multi-stage/project/.env
   test "$(jq -c . /tmp/multi-stage/ui/connect.json)" = '{"managerOrigin":"https://nas.example:5001","dsmOrigin":"https://nas.example:5001","allowedOrigins":["https://nas.example:5001","https://nas.synology.me:5001","https://192.168.1.50:5001"]}'
   openssl verify -CAfile /tmp/multi-stage/project/ca.crt -verify_hostname nas.example /tmp/multi-stage/project/ca.crt >/dev/null
@@ -236,18 +252,22 @@ cp /volume1/@appdata/FrameleafManager/ca.crt /tmp/upg-appdata/ca.crt
 cp /volume1/@appdata/FrameleafManager/ca.key /tmp/upg-appdata/ca.key
 (
   set -eu
-  unset wizard_state wizard_media wizard_databases wizard_backups wizard_hostname wizard_dsm_port wizard_manager_port wizard_additional_hosts wizard_reconfigure
+  unset wizard_state wizard_media wizard_databases wizard_backups wizard_hostname wizard_dsm_port wizard_manager_port wizard_additional_hosts wizard_library_port wizard_reconfigure
   export SYNOPKG_PKGINST_TEMP_DIR=/tmp/upg-stage SYNOPKG_PKGVAR=/tmp/upg-appdata SYNOPKG_PKGDEST_VOL=/volume1 SYNOPKG_PKG_STATUS=UPGRADE
-  # Silent UPGRADE (wizard_reconfigure not true) preserves legacy 7-key retained settings and leaves CA untouched.
+  # Silent UPGRADE (wizard_reconfigure not true) preserves legacy 7-key retained settings, defaults LIBRARY_PORT to 2283, and leaves CA untouched.
   orig_ca=$(sha256sum /tmp/upg-appdata/ca.crt /tmp/upg-appdata/ca.key)
-  wizard_hostname=ignored.example wizard_additional_hosts=ignored2.example sh /volume1/unpack/scripts/preinst
+  wizard_hostname=ignored.example wizard_additional_hosts=ignored2.example wizard_library_port=2299 sh /volume1/unpack/scripts/preinst
   grep -qx 'HOSTNAME=nas.example' /tmp/upg-stage/project/retained.env
   grep -qx 'ADDITIONAL_HOSTS=' /tmp/upg-stage/project/retained.env
+  grep -qx 'LIBRARY_PORT=2283' /tmp/upg-stage/project/retained.env
+  grep -Fxq 'dst.ports="2283/tcp"' /tmp/upg-stage/project/FrameleafManager.sc
   test "$(sha256sum /tmp/upg-stage/project/ca.crt /tmp/upg-stage/project/ca.key | sed 's|/tmp/upg-stage/project/|/tmp/upg-appdata/|g')" = "$orig_ca"
-  # UPGRADE with wizard_reconfigure=true updates primary + additional hosts and re-issues ca.crt under the SAME ca.key.
-  wizard_reconfigure=true wizard_hostname=nas-reconf.example wizard_additional_hosts='ddns.synology.me, 10.0.0.5' sh /volume1/unpack/scripts/preinst
+  # UPGRADE with wizard_reconfigure=true updates primary + additional hosts + library port and re-issues ca.crt under the SAME ca.key.
+  wizard_reconfigure=true wizard_hostname=nas-reconf.example wizard_additional_hosts='ddns.synology.me, 10.0.0.5' wizard_library_port=2290 sh /volume1/unpack/scripts/preinst
   grep -qx 'HOSTNAME=nas-reconf.example' /tmp/upg-stage/project/retained.env
   grep -qx 'ADDITIONAL_HOSTS=ddns.synology.me,10.0.0.5' /tmp/upg-stage/project/retained.env
+  grep -qx 'LIBRARY_PORT=2290' /tmp/upg-stage/project/retained.env
+  grep -Fxq 'dst.ports="2290/tcp"' /tmp/upg-stage/project/FrameleafManager.sc
   grep -qx 'MANAGER_ORIGIN=https://nas-reconf.example:5001' /tmp/upg-stage/project/.env
   grep -qx 'ALLOWED_ORIGINS=https://nas-reconf.example:5001,https://ddns.synology.me:5001,https://10.0.0.5:5001' /tmp/upg-stage/project/.env
   test "$(jq -c . /tmp/upg-stage/ui/connect.json)" = '{"managerOrigin":"https://nas-reconf.example:5001","dsmOrigin":"https://nas-reconf.example:5001","allowedOrigins":["https://nas-reconf.example:5001","https://ddns.synology.me:5001","https://10.0.0.5:5001"]}'
@@ -256,11 +276,23 @@ cp /volume1/@appdata/FrameleafManager/ca.key /tmp/upg-appdata/ca.key
   openssl verify -CAfile /tmp/upg-stage/project/ca.crt -verify_hostname ddns.synology.me /tmp/upg-stage/project/ca.crt >/dev/null
   openssl verify -CAfile /tmp/upg-stage/project/ca.crt -verify_hostname 10.0.0.5 /tmp/upg-stage/project/ca.crt >/dev/null
   openssl verify -CAfile /tmp/upg-stage/project/ca.crt -verify_ip 10.0.0.5 /tmp/upg-stage/project/ca.crt >/dev/null
-  SYNOPKG_PKGDEST=/tmp/upg-stage sh /volume1/unpack/scripts/postupgrade
-  # UPGRADE with wizard_reconfigure=true and empty wizard_additional_hosts clears ADDITIONAL_HOSTS.
+  cat > /tmp/stub-synopkghelper <<'SHIM'
+#!/bin/sh
+printf '%s\\n' "$*" >> /tmp/synopkghelper.log
+SHIM
+  chmod 755 /tmp/stub-synopkghelper
+  rm -f /tmp/synopkghelper.log
+  SYNOPKGHELPER_BIN=/tmp/stub-synopkghelper SYNOPKG_PKGDEST=/tmp/upg-stage sh /volume1/unpack/scripts/postinst
+  grep -Fxq 'update FrameleafManager port-config' /tmp/synopkghelper.log
+  rm -f /tmp/synopkghelper.log
+  SYNOPKGHELPER_BIN=/tmp/stub-synopkghelper SYNOPKG_PKGDEST=/tmp/upg-stage sh /volume1/unpack/scripts/postupgrade
+  grep -Fxq 'update FrameleafManager port-config' /tmp/synopkghelper.log
+  # UPGRADE with wizard_reconfigure=true and empty wizard_additional_hosts clears ADDITIONAL_HOSTS while preserving LIBRARY_PORT=2290.
   wizard_reconfigure=true wizard_additional_hosts='' sh /volume1/unpack/scripts/preinst
   grep -qx 'HOSTNAME=nas-reconf.example' /tmp/upg-stage/project/retained.env
   grep -qx 'ADDITIONAL_HOSTS=' /tmp/upg-stage/project/retained.env
+  grep -qx 'LIBRARY_PORT=2290' /tmp/upg-stage/project/retained.env
+  grep -Fxq 'dst.ports="2290/tcp"' /tmp/upg-stage/project/FrameleafManager.sc
   test "$(jq -c . /tmp/upg-stage/ui/connect.json)" = '{"managerOrigin":"https://nas-reconf.example:5001","dsmOrigin":"https://nas-reconf.example:5001","allowedOrigins":["https://nas-reconf.example:5001"]}'
   cmp /tmp/upg-stage/project/ca.key /tmp/upg-appdata/ca.key
   openssl verify -CAfile /tmp/upg-stage/project/ca.crt -verify_hostname nas-reconf.example /tmp/upg-stage/project/ca.crt >/dev/null

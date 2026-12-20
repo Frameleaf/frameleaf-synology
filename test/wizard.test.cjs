@@ -46,6 +46,7 @@ function assertStandardValidators(byKey) {
     'wizard_additional_hosts',
     'wizard_dsm_port',
     'wizard_manager_port',
+    'wizard_library_port',
   ];
   for (const key of expectedKeys) {
     assert.ok(byKey.has(key), `Missing wizard key: ${key}`);
@@ -94,6 +95,15 @@ function assertStandardValidators(byKey) {
   assert.equal(mgrPortRe.test('9443'), true);
   assert.equal(mgrPortRe.test('80'), false);
   assert.equal(mgrPortRe.test('09443'), false);
+
+  const libPortSub = byKey.get('wizard_library_port');
+  assert.equal(libPortSub.validator.allowBlank, false);
+  const libPortRe = parseDsmRegex(libPortSub.validator.regex.expr);
+  assert.equal(libPortRe.test('2283'), true);
+  assert.equal(libPortRe.test('2290'), true);
+  assert.equal(libPortRe.test('80'), false);
+  assert.equal(libPortRe.test('02283'), false);
+  assert.equal(libPortRe.test('abc'), false);
 }
 
 test('wizard files and postuninst have expected layout and file modes', () => {
@@ -148,7 +158,7 @@ test('install_uifile.sh writes valid JSON to SYNOPKG_TEMP_LOGFILE with auto-dete
     assert.equal(steps[1].step_title, 'DSM connection');
 
     const byKey = collectSubitems(steps);
-    assert.equal(byKey.size, 8);
+    assert.equal(byKey.size, 9);
     assertStandardValidators(byKey);
 
     assert.equal(byKey.get('wizard_state').defaultValue, '/volume2/frameleaf/manager');
@@ -159,6 +169,7 @@ test('install_uifile.sh writes valid JSON to SYNOPKG_TEMP_LOGFILE with auto-dete
     assert.equal(byKey.get('wizard_additional_hosts').defaultValue, '');
     assert.equal(byKey.get('wizard_dsm_port').defaultValue, '5443');
     assert.equal(byKey.get('wizard_manager_port').defaultValue, '9443');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2283');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -191,6 +202,7 @@ test('install_uifile.sh falls back cleanly when synoinfo.conf and volumes are mi
     assert.equal(byKey.get('wizard_backups').defaultValue, '/volume1/frameleaf/backups');
     assert.equal(byKey.get('wizard_dsm_port').defaultValue, '5001');
     assert.equal(byKey.get('wizard_manager_port').defaultValue, '9443');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2283');
     assert.notEqual(byKey.get('wizard_hostname').defaultValue, 'localhost');
     assert.match(byKey.get('wizard_hostname').defaultValue, /^$|^[a-z0-9.-]{1,253}$/);
   } finally {
@@ -265,7 +277,7 @@ test('install_uifile.sh supports hostname/https_port fallback keys and rejects l
   }
 });
 
-test('upgrade_uifile.sh loads legacy 7-key and 8-key manager.env files accurately and escapes special characters', () => {
+test('upgrade_uifile.sh loads legacy 7-key, 8-key, and 9-key manager.env files accurately and escapes special characters', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'frameleaf-wizard-upgrade-'));
   try {
     // Legacy 7-key manager.env
@@ -306,6 +318,7 @@ test('upgrade_uifile.sh loads legacy 7-key and 8-key manager.env files accuratel
     assert.equal(byKey.get('wizard_additional_hosts').defaultValue, '');
     assert.equal(byKey.get('wizard_dsm_port').defaultValue, '5001');
     assert.equal(byKey.get('wizard_manager_port').defaultValue, '9443');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2283');
 
     // 8-key manager.env with ADDITIONAL_HOSTS (and stdout fallback when SYNOPKG_TEMP_LOGFILE is unset)
     const pkgvar8 = path.join(dir, 'v2');
@@ -343,6 +356,39 @@ test('upgrade_uifile.sh loads legacy 7-key and 8-key manager.env files accuratel
     assert.equal(byKey.get('wizard_additional_hosts').defaultValue, 'nas.local, 100.64.0.10, ddns.example.net');
     assert.equal(byKey.get('wizard_dsm_port').defaultValue, '5443');
     assert.equal(byKey.get('wizard_manager_port').defaultValue, '10443');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2283');
+
+    // 9-key manager.env with custom LIBRARY_PORT=2290
+    const pkgvar9 = path.join(dir, 'v3');
+    fs.mkdirSync(pkgvar9);
+    fs.writeFileSync(
+      path.join(pkgvar9, 'manager.env'),
+      [
+        'STATE=/volume3/frameleaf/manager',
+        'MEDIA=/volume3/photos',
+        'DATABASES=/volume3/frameleaf/databases',
+        'BACKUPS=/volume3/frameleaf/backups',
+        'HOSTNAME=nas.example.com',
+        'ADDITIONAL_HOSTS=nas.local, 100.64.0.10',
+        'DSM_PORT=5443',
+        'MANAGER_PORT=10443',
+        'LIBRARY_PORT=2290',
+      ].join('\n') + '\n',
+    );
+    res = spawnSync(UPGRADE_SCRIPT, [], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        SYNOPKG_PKGVAR: pkgvar9,
+      },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    steps = JSON.parse(res.stdout);
+    byKey = collectSubitems(steps);
+    assertStandardValidators(byKey);
+    assert.equal(byKey.get('wizard_dsm_port').defaultValue, '5443');
+    assert.equal(byKey.get('wizard_manager_port').defaultValue, '10443');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2290');
 
     // Symlinked manager.env must be ignored (safe fallback defaults)
     const pkgvarSymlink = path.join(dir, 'symlink-env');
@@ -359,6 +405,7 @@ test('upgrade_uifile.sh loads legacy 7-key and 8-key manager.env files accuratel
     byKey = collectSubitems(JSON.parse(res.stdout));
     assert.equal(byKey.get('wizard_hostname').defaultValue, '');
     assert.equal(byKey.get('wizard_state').defaultValue, '/volume1/frameleaf/manager');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2283');
 
     // Values with quotes and backslashes must produce valid JSON
     const pkgvarEsc = path.join(dir, 'escape-env');

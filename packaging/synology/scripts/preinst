@@ -18,9 +18,11 @@ if [ "${SYNOPKG_PKG_STATUS:-INSTALL}" = UPGRADE ]; then
   in_hostname=${wizard_hostname:-}
   in_dsm_port=${wizard_dsm_port:-}
   in_manager_port=${wizard_manager_port:-}
+  in_library_port=${wizard_library_port:-}
   in_additional_hosts_set=${wizard_additional_hosts+yes}
   in_additional_hosts=${wizard_additional_hosts:-}
   wizard_additional_hosts=''
+  wizard_library_port=''
   # DSM recreates package links after preinst; permanent @appdata survives upgrades.
   retained="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGDEST_VOL:?Missing DSM package volume}/@appdata/FrameleafManager}/manager.env"
   [ -f "$retained" ] && [ ! -L "$retained" ] || exit 1
@@ -36,6 +38,7 @@ if [ "${SYNOPKG_PKG_STATUS:-INSTALL}" = UPGRADE ]; then
       HOSTNAME) wizard_hostname=$value ;; DSM_PORT) wizard_dsm_port=$value ;;
       MANAGER_PORT) wizard_manager_port=$value ;;
       ADDITIONAL_HOSTS) wizard_additional_hosts=$value ;;
+      LIBRARY_PORT) wizard_library_port=$value ;;
       *) exit 1 ;;
     esac
   done < "$retained"
@@ -52,6 +55,7 @@ if [ "${SYNOPKG_PKG_STATUS:-INSTALL}" = UPGRADE ]; then
     [ -n "$in_hostname" ] && wizard_hostname=$in_hostname
     [ -n "$in_dsm_port" ] && wizard_dsm_port=$in_dsm_port
     [ -n "$in_manager_port" ] && wizard_manager_port=$in_manager_port
+    [ -n "$in_library_port" ] && wizard_library_port=$in_library_port
     [ -n "$in_additional_hosts_set" ] && wizard_additional_hosts=$in_additional_hosts
   fi
 fi
@@ -167,6 +171,20 @@ for port in "${wizard_dsm_port:-}" "${wizard_manager_port:-}"; do
   [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
 done
 [ "$wizard_manager_port" -ge 1024 ] && [ "$wizard_manager_port" != "$wizard_dsm_port" ] || exit 1
+wizard_library_port=${wizard_library_port:-2283}
+case "$wizard_library_port" in
+  ''|*[!0-9]*|0*)
+    echo 'Photo library port must be an integer TCP port between 1024 and 65535.' >&2
+    exit 1 ;;
+esac
+if [ "$wizard_library_port" -lt 1024 ] || [ "$wizard_library_port" -gt 65535 ]; then
+  echo 'Photo library port must be an integer TCP port between 1024 and 65535.' >&2
+  exit 1
+fi
+if [ "$wizard_library_port" -eq "$wizard_dsm_port" ] || [ "$wizard_library_port" -eq "$wizard_manager_port" ]; then
+  echo 'Photo library port must be distinct from the DSM HTTPS port and Manager port.' >&2
+  exit 1
+fi
 wizard_hostname=$(printf '%s' "$wizard_hostname" | LC_ALL=C tr '[:upper:]' '[:lower:]')
 raw_additional=${wizard_additional_hosts:-}
 case "$raw_additional" in *'
@@ -220,6 +238,7 @@ fi
   printf 'STATE=%s\nMEDIA=%s\nDATABASES=%s\nBACKUPS=%s\n' "$wizard_state" "$wizard_media" "$wizard_databases" "$wizard_backups"
   printf 'HOSTNAME=%s\nDSM_PORT=%s\nMANAGER_PORT=%s\n' "$wizard_hostname" "$wizard_dsm_port" "$wizard_manager_port"
   printf 'ADDITIONAL_HOSTS=%s\n' "$additional_hosts"
+  printf 'LIBRARY_PORT=%s\n' "$wizard_library_port"
 } > "$stage/project/retained.env"
 cat "$stage/project/retained.env" > "$stage/project/.env"
 # Server Backup protects folders anywhere on the NAS, so every volume is mapped into Manager at its own path.
@@ -329,3 +348,11 @@ location ^~ /frameleaf-manager/ {
 }
 EOF
 chmod 644 "$stage/project/manager.conf"
+cat > "$stage/project/FrameleafManager.sc" <<EOF
+[frameleaf-library]
+title="Frameleaf Photo Library"
+desc="Frameleaf photo library web and mobile access"
+port_forward="yes"
+dst.ports="${wizard_library_port}/tcp"
+EOF
+chmod 644 "$stage/project/FrameleafManager.sc"

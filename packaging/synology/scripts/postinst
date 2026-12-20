@@ -8,5 +8,9 @@ for file in ca.crt ca.key; do
   cp "$SYNOPKG_PKGDEST/project/$file" "$SYNOPKG_PKGVAR/$file.tmp"
   mv "$SYNOPKG_PKGVAR/$file.tmp" "$SYNOPKG_PKGVAR/$file"
 done
+synopkghelper=${SYNOPKGHELPER_BIN:-/usr/syno/sbin/synopkghelper}
+if [ -x "$synopkghelper" ]; then
+  "$synopkghelper" update FrameleafManager port-config >/dev/null 2>&1 || true
+fi
 notify=$(dirname -- "$0")/notify.sh
 [ -x "$notify" ] && "$notify" install_complete || true
