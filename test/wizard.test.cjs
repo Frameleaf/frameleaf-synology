@@ -46,6 +46,7 @@ function assertStandardValidators(byKey) {
     'wizard_additional_hosts',
     'wizard_dsm_port',
     'wizard_manager_port',
+    'wizard_library_port',
   ];
   for (const key of expectedKeys) {
     assert.ok(byKey.has(key), `Missing wizard key: ${key}`);
@@ -94,6 +95,15 @@ function assertStandardValidators(byKey) {
   assert.equal(mgrPortRe.test('9443'), true);
   assert.equal(mgrPortRe.test('80'), false);
   assert.equal(mgrPortRe.test('09443'), false);
+
+  const libPortSub = byKey.get('wizard_library_port');
+  assert.equal(libPortSub.validator.allowBlank, false);
+  const libPortRe = parseDsmRegex(libPortSub.validator.regex.expr);
+  assert.equal(libPortRe.test('2283'), true);
+  assert.equal(libPortRe.test('2290'), true);
+  assert.equal(libPortRe.test('80'), false);
+  assert.equal(libPortRe.test('02283'), false);
+  assert.equal(libPortRe.test('abc'), false);
 }
 
 test('wizard files and postuninst have expected layout and file modes', () => {
@@ -148,9 +158,14 @@ test('install_uifile.sh writes valid JSON to SYNOPKG_TEMP_LOGFILE with auto-dete
     assert.equal(steps[1].step_title, 'DSM connection');
 
     const byKey = collectSubitems(steps);
-    assert.equal(byKey.size, 8);
+    assert.equal(byKey.size, 10);
     assertStandardValidators(byKey);
 
+    assert.equal(byKey.get('wizard_primary_volume').defaultValue, '/volume2');
+    assert.deepEqual(byKey.get('wizard_primary_volume').store.data, [
+      ['/volume2', '/volume2'],
+      ['/volume10', '/volume10'],
+    ]);
     assert.equal(byKey.get('wizard_state').defaultValue, '/volume2/frameleaf/manager');
     assert.equal(byKey.get('wizard_media').defaultValue, '/volume2/frameleaf/media');
     assert.equal(byKey.get('wizard_databases').defaultValue, '/volume2/frameleaf/databases');
@@ -159,6 +174,7 @@ test('install_uifile.sh writes valid JSON to SYNOPKG_TEMP_LOGFILE with auto-dete
     assert.equal(byKey.get('wizard_additional_hosts').defaultValue, '');
     assert.equal(byKey.get('wizard_dsm_port').defaultValue, '5443');
     assert.equal(byKey.get('wizard_manager_port').defaultValue, '9443');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2283');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -185,12 +201,17 @@ test('install_uifile.sh falls back cleanly when synoinfo.conf and volumes are mi
     const byKey = collectSubitems(steps);
     assertStandardValidators(byKey);
 
+    assert.equal(byKey.get('wizard_primary_volume').defaultValue, '/volume1');
+    assert.deepEqual(byKey.get('wizard_primary_volume').store.data, [
+      ['/volume1', '/volume1'],
+    ]);
     assert.equal(byKey.get('wizard_state').defaultValue, '/volume1/frameleaf/manager');
     assert.equal(byKey.get('wizard_media').defaultValue, '/volume1/frameleaf/media');
     assert.equal(byKey.get('wizard_databases').defaultValue, '/volume1/frameleaf/databases');
     assert.equal(byKey.get('wizard_backups').defaultValue, '/volume1/frameleaf/backups');
     assert.equal(byKey.get('wizard_dsm_port').defaultValue, '5001');
     assert.equal(byKey.get('wizard_manager_port').defaultValue, '9443');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2283');
     assert.notEqual(byKey.get('wizard_hostname').defaultValue, 'localhost');
     assert.match(byKey.get('wizard_hostname').defaultValue, /^$|^[a-z0-9.-]{1,253}$/);
   } finally {
@@ -265,7 +286,82 @@ test('install_uifile.sh supports hostname/https_port fallback keys and rejects l
   }
 });
 
-test('upgrade_uifile.sh loads legacy 7-key and 8-key manager.env files accurately and escapes special characters', () => {
+test('install_uifile.sh detects multiple volumes in numeric order, ignores non-numeric and symlink entries, and emits combobox', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'frameleaf-wizard-multivol-'));
+  try {
+    const volRoot = path.join(dir, 'volumes');
+    fs.mkdirSync(volRoot);
+    fs.mkdirSync(path.join(volRoot, 'volume10'));
+    fs.mkdirSync(path.join(volRoot, 'volume2'));
+    fs.mkdirSync(path.join(volRoot, 'volume1'));
+    fs.mkdirSync(path.join(volRoot, 'volume1bak'));
+    const symlinkTarget = path.join(dir, 'symlink-target');
+    fs.mkdirSync(symlinkTarget);
+    fs.symlinkSync(symlinkTarget, path.join(volRoot, 'volume3'));
+
+    const missingSynoinfo = path.join(dir, 'missing-synoinfo.conf');
+    const outFile = path.join(dir, 'wizard.json');
+    const res = spawnSync(INSTALL_SCRIPT, [], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        SYNOPKG_TEMP_LOGFILE: outFile,
+        FRAMELEAF_VOLUME_ROOT: volRoot,
+        FRAMELEAF_SYNOINFO_FILE: missingSynoinfo,
+      },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout, '');
+
+    const steps = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+    assert.equal(steps.length, 2);
+    assert.equal(steps[0].step_title, 'Storage folders');
+    assert.equal(steps[0].items.length, 2);
+
+    const [comboItem, textItem] = steps[0].items;
+    assert.equal(comboItem.type, 'combobox');
+    assert.equal(textItem.type, 'textfield');
+    assert.equal(comboItem.subitems.length, 1);
+
+    const comboSub = comboItem.subitems[0];
+    assert.equal(comboSub.key, 'wizard_primary_volume');
+    assert.equal(comboSub.desc, 'Detected volumes');
+    assert.equal(comboSub.defaultValue, '/volume1');
+    assert.equal(comboSub.editable, false);
+    assert.equal(comboSub.mode, 'local');
+    assert.equal(comboSub.valueField, 'value');
+    assert.equal(comboSub.displayField, 'text');
+    assert.deepEqual(comboSub.store, {
+      xtype: 'arraystore',
+      fields: ['value', 'text'],
+      data: [
+        ['/volume1', '/volume1'],
+        ['/volume2', '/volume2'],
+        ['/volume10', '/volume10'],
+      ],
+    });
+
+    const detectedVols = comboSub.store.data.map(([value]) => value);
+    assert.deepEqual(detectedVols, ['/volume1', '/volume2', '/volume10']);
+
+    assert.match(textItem.desc, /Detected volumes: \/volume1, \/volume2, \/volume10\./);
+    assert.doesNotMatch(textItem.desc, /volume1bak/);
+    assert.doesNotMatch(textItem.desc, /volume3/);
+    assert.match(textItem.desc, /SSD\/NVMe/);
+
+    const byKey = collectSubitems(steps);
+    assert.equal(byKey.size, 10);
+    assertStandardValidators(byKey);
+    assert.equal(byKey.get('wizard_state').defaultValue, '/volume1/frameleaf/manager');
+    assert.equal(byKey.get('wizard_media').defaultValue, '/volume1/frameleaf/media');
+    assert.equal(byKey.get('wizard_databases').defaultValue, '/volume1/frameleaf/databases');
+    assert.equal(byKey.get('wizard_backups').defaultValue, '/volume1/frameleaf/backups');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upgrade_uifile.sh loads legacy 7-key, 8-key, and 9-key manager.env files accurately and escapes special characters', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'frameleaf-wizard-upgrade-'));
   try {
     // Legacy 7-key manager.env
@@ -306,6 +402,7 @@ test('upgrade_uifile.sh loads legacy 7-key and 8-key manager.env files accuratel
     assert.equal(byKey.get('wizard_additional_hosts').defaultValue, '');
     assert.equal(byKey.get('wizard_dsm_port').defaultValue, '5001');
     assert.equal(byKey.get('wizard_manager_port').defaultValue, '9443');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2283');
 
     // 8-key manager.env with ADDITIONAL_HOSTS (and stdout fallback when SYNOPKG_TEMP_LOGFILE is unset)
     const pkgvar8 = path.join(dir, 'v2');
@@ -343,6 +440,39 @@ test('upgrade_uifile.sh loads legacy 7-key and 8-key manager.env files accuratel
     assert.equal(byKey.get('wizard_additional_hosts').defaultValue, 'nas.local, 100.64.0.10, ddns.example.net');
     assert.equal(byKey.get('wizard_dsm_port').defaultValue, '5443');
     assert.equal(byKey.get('wizard_manager_port').defaultValue, '10443');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2283');
+
+    // 9-key manager.env with custom LIBRARY_PORT=2290
+    const pkgvar9 = path.join(dir, 'v3');
+    fs.mkdirSync(pkgvar9);
+    fs.writeFileSync(
+      path.join(pkgvar9, 'manager.env'),
+      [
+        'STATE=/volume3/frameleaf/manager',
+        'MEDIA=/volume3/photos',
+        'DATABASES=/volume3/frameleaf/databases',
+        'BACKUPS=/volume3/frameleaf/backups',
+        'HOSTNAME=nas.example.com',
+        'ADDITIONAL_HOSTS=nas.local, 100.64.0.10',
+        'DSM_PORT=5443',
+        'MANAGER_PORT=10443',
+        'LIBRARY_PORT=2290',
+      ].join('\n') + '\n',
+    );
+    res = spawnSync(UPGRADE_SCRIPT, [], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        SYNOPKG_PKGVAR: pkgvar9,
+      },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    steps = JSON.parse(res.stdout);
+    byKey = collectSubitems(steps);
+    assertStandardValidators(byKey);
+    assert.equal(byKey.get('wizard_dsm_port').defaultValue, '5443');
+    assert.equal(byKey.get('wizard_manager_port').defaultValue, '10443');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2290');
 
     // Symlinked manager.env must be ignored (safe fallback defaults)
     const pkgvarSymlink = path.join(dir, 'symlink-env');
@@ -359,6 +489,7 @@ test('upgrade_uifile.sh loads legacy 7-key and 8-key manager.env files accuratel
     byKey = collectSubitems(JSON.parse(res.stdout));
     assert.equal(byKey.get('wizard_hostname').defaultValue, '');
     assert.equal(byKey.get('wizard_state').defaultValue, '/volume1/frameleaf/manager');
+    assert.equal(byKey.get('wizard_library_port').defaultValue, '2283');
 
     // Values with quotes and backslashes must produce valid JSON
     const pkgvarEsc = path.join(dir, 'escape-env');

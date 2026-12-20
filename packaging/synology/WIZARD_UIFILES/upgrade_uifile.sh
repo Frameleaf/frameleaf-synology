@@ -34,6 +34,7 @@ cur_hostname=''
 cur_additional_hosts=''
 cur_dsm_port='5001'
 cur_manager_port='9443'
+cur_library_port='2283'
 
 env_file="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGDEST_VOL:-/volume1}/@appdata/FrameleafManager}/manager.env"
 if [ -f "$env_file" ] && [ ! -L "$env_file" ]; then
@@ -51,6 +52,7 @@ if [ -f "$env_file" ] && [ ! -L "$env_file" ]; then
       ADDITIONAL_HOSTS) cur_additional_hosts=$val ;;
       DSM_PORT) cur_dsm_port=$val ;;
       MANAGER_PORT) cur_manager_port=$val ;;
+      LIBRARY_PORT) cur_library_port=${val:-2283} ;;
     esac
   done < "$env_file"
 fi
@@ -63,6 +65,7 @@ esc_hostname=$(json_escape "$cur_hostname")
 esc_additional_hosts=$(json_escape "$cur_additional_hosts")
 esc_dsm_port=$(json_escape "$cur_dsm_port")
 esc_manager_port=$(json_escape "$cur_manager_port")
+esc_library_port=$(json_escape "$cur_library_port")
 
 emit_wizard() {
   printf '%s\n' '['
@@ -177,6 +180,18 @@ emit_wizard() {
   printf '%s\n' '              "regex": {'
   printf '%s\n' '                "expr": "/^[1-9][0-9]{3,4}$/",'
   printf '%s\n' '                "errorText": "Enter a local TCP port between 1024 and 65535."'
+  printf '%s\n' '              }'
+  printf '%s\n' '            }'
+  printf '%s\n' '          },'
+  printf '%s\n' '          {'
+  printf '%s\n' '            "key": "wizard_library_port",'
+  printf '%s\n' '            "desc": "Photo library web port (LAN access and DSM Firewall rule)",'
+  printf '            "defaultValue": "%s",\n' "$esc_library_port"
+  printf '%s\n' '            "validator": {'
+  printf '%s\n' '              "allowBlank": false,'
+  printf '%s\n' '              "regex": {'
+  printf '%s\n' '                "expr": "/^[1-9][0-9]{3,4}$/",'
+  printf '%s\n' '                "errorText": "Enter a TCP port between 1024 and 65535."'
   printf '%s\n' '              }'
   printf '%s\n' '            }'
   printf '%s\n' '          }'

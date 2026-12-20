@@ -5,7 +5,7 @@ if [ "${wizard_remove_appdata:-false}" = true ] &&
   [ -n "${SYNOPKG_PKGVAR:-}" ] &&
   [ -d "$SYNOPKG_PKGVAR" ] &&
   [ ! -L "$SYNOPKG_PKGVAR" ]; then
-  for name in manager.env manager.env.tmp ca.crt ca.crt.tmp ca.key ca.key.tmp; do
+  for name in manager.env manager.env.tmp ca.crt ca.crt.tmp ca.key ca.key.tmp notify-state.env notify-state.env.tmp runtime-events.json; do
     target="$SYNOPKG_PKGVAR/$name"
     if [ -f "$target" ] && [ ! -L "$target" ]; then
       rm -f -- "$target"

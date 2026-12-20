@@ -11,6 +11,7 @@
     p { margin: 0 0 12px; }
     ul, ol { margin: 0 0 14px; padding-left: 22px; }
     li { margin-bottom: 6px; }
+    li > ul { margin: 6px 0 8px; }
     code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; background: #f1f5f9; padding: 1px 5px; border-radius: 4px; }
     .note { margin: 16px 0; padding: 12px 14px; background: #f8fafc; border-left: 3px solid #0076e4; border-radius: 0 4px 4px 0; color: #334155; }
     nav { margin-top: 24px; padding-top: 14px; border-top: 1px solid #e2e8f0; font-size: 13px; }
@@ -49,10 +50,43 @@
     mobile photo library access.
   </p>
   <ol>
-    <li>Open DSM <strong>Control Panel &gt; Security &gt; Firewall</strong> and edit your active firewall profile.</li>
+    <li>Open DSM <strong>Control Panel &rarr; Security &rarr; Firewall</strong> and edit your active firewall profile.</li>
     <li>Click <strong>Create</strong>, choose <strong>Select from a list of built-in applications</strong>, and select <strong>Frameleaf Photo Library</strong> (port <code>2283/tcp</code>).</li>
     <li>Restrict the source IP range to your local network or VPN subnet unless you intentionally expose the photo library through a reverse proxy.</li>
   </ol>
+
+  <h2>HTTPS Reverse Proxy for your Photo Library (DSM Login Portal)</h2>
+  <p>
+    To access your Frameleaf photo library over HTTPS on standard port <code>443</code> with a custom domain or
+    Synology DDNS hostname (for example, <code>photos.example.com</code> or <code>my-nas.synology.me</code>), configure
+    DSM's built-in reverse proxy:
+  </p>
+  <ol>
+    <li>Open DSM <strong>Control Panel &rarr; Login Portal &rarr; Advanced &rarr; Reverse Proxy &rarr; Create</strong>.</li>
+    <li>Enter a description (such as <code>Frameleaf Photo Library</code>) and configure <strong>Source</strong>:
+      <ul>
+        <li><strong>Protocol:</strong> <code>HTTPS</code></li>
+        <li><strong>Hostname:</strong> your custom domain or <code>*.synology.me</code> hostname</li>
+        <li><strong>Port:</strong> <code>443</code></li>
+      </ul>
+    </li>
+    <li>Configure <strong>Destination</strong>:
+      <ul>
+        <li><strong>Protocol:</strong> <code>HTTP</code></li>
+        <li><strong>Hostname:</strong> <code>localhost</code></li>
+        <li><strong>Port:</strong> your Frameleaf photo library port (default <code>2283</code>)</li>
+      </ul>
+    </li>
+    <li>Switch to the <strong>Custom Header</strong> tab, click <strong>Create &rarr; WebSocket</strong> to add the required <code>Upgrade</code> and <code>Connection</code> headers for live library updates and uploads, then click <strong>Save</strong>.</li>
+    <li>Open <strong>Control Panel &rarr; Security &rarr; Certificate &rarr; Settings</strong> and assign your Let's Encrypt (or custom) TLS certificate to the new reverse proxy entry.</li>
+  </ol>
+  <div class="note">
+    <strong>Custom library port &amp; DSM Firewall:</strong> If you configured a custom library port during installation
+    or reconfiguration, enter that exact port in the reverse proxy <strong>Destination</strong> instead of
+    <code>2283</code>. Traffic routed through DSM's reverse proxy connects locally over <code>localhost</code>; if you
+    also allow direct LAN or VPN access on a custom port, create a custom TCP firewall rule in addition to (or instead
+    of) the built-in <strong>Frameleaf Photo Library</strong> rule (<code>2283/tcp</code>).
+  </div>
 
   <h2>Reconfiguring During a Package Upgrade</h2>
   <div class="note">

@@ -78,6 +78,20 @@
     for raw originals.
   </p>
 
+  <h2>Migrating from Synology Photos</h2>
+  <p>
+    Synology Photos stores photos in two standard DSM locations: the <strong>Shared Space</strong> at
+    <code>/volume1/photo</code> and each user's <strong>Personal Space</strong> at
+    <code>/volume1/homes/&lt;user&gt;/Photos</code> (or the corresponding <code>/volumeN</code> path on multi-volume
+    systems). You can bring those existing collections into Frameleaf in two ways:
+  </p>
+  <ul>
+    <li><strong>Read-only External Folders:</strong> Mount existing Synology Photos directories as read-only external folders in Frameleaf to browse, search, and organize your archive in place without duplicating files or letting Frameleaf modify or delete the source tree.</li>
+    <li><strong>Managed library media:</strong> Upload or import photos into Frameleaf's managed <strong>Media</strong> folder when you want Frameleaf to own storage layout, deduplication, and deletion lifecycle going forward.</li>
+    <li><strong>Synology ACL permissions:</strong> Ensure the shared folders and user home directories grant read access (or read/write if importing and cleaning up) via DSM <strong>Control Panel &rarr; Shared Folder &rarr; Permissions</strong> and File Station ACLs so the Frameleaf container user can traverse the folders cleanly.</li>
+    <li><strong>Exclude <code>@eaDir</code> thumbnail sidecars:</strong> Synology DSM and Synology Photos generate hidden <code>@eaDir</code> directories alongside your photos containing system thumbnails and extended metadata. Always exclude <code>@eaDir/</code> from backups and imports so you do not waste storage or back up redundant DSM-generated cache files.</li>
+  </ul>
+
   <h2>Preserving Original Photos</h2>
   <div class="note">
     <strong>Safe upgrades &amp; uninstalls:</strong> Upgrading or uninstalling the Frameleaf Manager package stops the

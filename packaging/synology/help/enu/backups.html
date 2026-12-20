@@ -40,7 +40,20 @@
   <ul>
     <li>Frameleaf Manager writes consistent PostgreSQL logical backups into your dedicated <strong>Database backup folder</strong>, keeping backups physically separate from live database files.</li>
     <li>Store your backup encryption passphrase in a password manager outside the NAS so you can restore onto a replacement Synology system if hardware fails.</li>
-    <li>Review the <strong>Backups</strong> page inside Frameleaf Manager regularly; DSM notifications alert administrators if a scheduled backup fails.</li>
+    <li>Review the <strong>Backups</strong> page inside Frameleaf Manager regularly; DSM Notification Center integration alerts administrators automatically if a scheduled backup fails. Configure delivery channels (email, push, SMS, or webhook) in DSM <strong>Control Panel &rarr; Notification &rarr; Rules</strong>.</li>
+  </ul>
+
+  <h2>Recommended Synology Server Backup Exclusions</h2>
+  <p>
+    When configuring <strong>Server Backup</strong> across Synology shared folders, exclude DSM-managed metadata,
+    recycle bins, and snapshot directories so backups stay fast, consistent, and free of duplicate system caches:
+  </p>
+  <ul>
+    <li><code>@eaDir/</code> &mdash; Hidden Synology extended-attribute and thumbnail cache directories created by DSM indexing and Synology Photos.</li>
+    <li><code>#recycle/</code> &mdash; Synology shared folder recycle bin containing deleted files awaiting purge.</li>
+    <li><code>#snapshot/</code> &mdash; Read-only Btrfs snapshot mounts exposed inside shared folders by Snapshot Replication; backing them up duplicates your entire dataset.</li>
+    <li><code>@SynoResource</code> &mdash; Synology Finder/AFP resource fork metadata files.</li>
+    <li><code>@SynoEAStream</code> &mdash; Synology extended-attribute stream metadata files.</li>
   </ul>
 
   <h2>Hyper Backup &amp; Btrfs Snapshot Best Practices</h2>

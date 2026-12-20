@@ -6,6 +6,7 @@ _TAB=$(printf '\t')
 _CR=$(printf '\r')
 _NL='
 '
+IFS=" ${_TAB}${_NL}"
 
 json_escape() {
   _je_str=$1
@@ -53,24 +54,55 @@ is_valid_port() {
   [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
 }
 
-# Detect lowest-numbered real /volumeN directory (supports FRAMELEAF_VOLUME_ROOT for tests).
+# Detect all real non-symlink /volumeN directories (supports FRAMELEAF_VOLUME_ROOT for tests),
+# sorted numerically with /volume1 fallback when none exist.
 vol_root=${FRAMELEAF_VOLUME_ROOT:-}
 while [ "${vol_root%/}" != "$vol_root" ]; do
   vol_root=${vol_root%/}
 done
-default_vol=''
-best_vol_num=''
+vol_nums=''
 for entry in "$vol_root"/volume[0-9]*; do
   [ -d "$entry" ] && [ ! -L "$entry" ] || continue
   vol_name=${entry##*/}
   vol_num=${vol_name#volume}
   case "$vol_num" in ''|0[0-9]*|*[!0-9]*) continue ;; esac
-  if [ -z "$best_vol_num" ] || [ "$vol_num" -lt "$best_vol_num" ]; then
-    best_vol_num=$vol_num
-    default_vol="/$vol_name"
+  inserted=0
+  new_nums=''
+  for existing in $vol_nums; do
+    if [ "$inserted" -eq 0 ] && [ "$vol_num" -eq "$existing" ]; then
+      inserted=1
+    elif [ "$inserted" -eq 0 ] && [ "$vol_num" -lt "$existing" ]; then
+      new_nums="${new_nums:+$new_nums }$vol_num"
+      inserted=1
+    fi
+    new_nums="${new_nums:+$new_nums }$existing"
+  done
+  if [ "$inserted" -eq 0 ]; then
+    new_nums="${new_nums:+$new_nums }$vol_num"
+  fi
+  vol_nums=$new_nums
+done
+[ -n "$vol_nums" ] || vol_nums='1'
+
+default_vol=''
+detected_vols_list=''
+volume_store_data=''
+for vnum in $vol_nums; do
+  vol="/volume$vnum"
+  [ -n "$default_vol" ] || default_vol=$vol
+  if [ -n "$detected_vols_list" ]; then
+    detected_vols_list="${detected_vols_list}, ${vol}"
+  else
+    detected_vols_list=$vol
+  fi
+  esc_item=$(json_escape "$vol")
+  if [ -n "$volume_store_data" ]; then
+    volume_store_data="${volume_store_data}, [\"${esc_item}\", \"${esc_item}\"]"
+  else
+    volume_store_data="[\"${esc_item}\", \"${esc_item}\"]"
   fi
 done
-[ -n "$default_vol" ] || default_vol='/volume1'
+detected_vols_label="Detected volumes: ${detected_vols_list}."
 
 # Detect NAS hostname from synoinfo.conf (or system hostname), lowercased and validated.
 synoinfo_file=${FRAMELEAF_SYNOINFO_FILE:-/etc/synoinfo.conf}
@@ -103,6 +135,7 @@ elif raw_port=$(read_synoinfo_key https_port "$synoinfo_file") && is_valid_port 
 fi
 
 esc_vol=$(json_escape "$default_vol")
+esc_vols_label=$(json_escape "$detected_vols_label")
 esc_host=$(json_escape "$detected_host")
 esc_dsm_port=$(json_escape "$detected_dsm_port")
 
@@ -112,8 +145,28 @@ emit_wizard() {
   printf '%s\n' '    "step_title": "Storage folders",'
   printf '%s\n' '    "items": ['
   printf '%s\n' '      {'
+  printf '%s\n' '        "type": "combobox",'
+  printf '%s\n' '        "desc": "Detected storage volumes on this NAS (folder paths below may span multiple volumes)",'
+  printf '%s\n' '        "subitems": ['
+  printf '%s\n' '          {'
+  printf '%s\n' '            "key": "wizard_primary_volume",'
+  printf '%s\n' '            "desc": "Detected volumes",'
+  printf '            "defaultValue": "%s",\n' "$esc_vol"
+  printf '%s\n' '            "editable": false,'
+  printf '%s\n' '            "mode": "local",'
+  printf '%s\n' '            "valueField": "value",'
+  printf '%s\n' '            "displayField": "text",'
+  printf '%s\n' '            "store": {'
+  printf '%s\n' '              "xtype": "arraystore",'
+  printf '%s\n' '              "fields": ["value", "text"],'
+  printf '              "data": [%s]\n' "$volume_store_data"
+  printf '%s\n' '            }'
+  printf '%s\n' '          }'
+  printf '%s\n' '        ]'
+  printf '%s\n' '      },'
+  printf '%s\n' '      {'
   printf '%s\n' '        "type": "textfield",'
-  printf '%s\n' '        "desc": "Create four separate folders on a persistent volume first. Frameleaf Manager keeps original media in place and has Docker socket access to manage library services.",'
+  printf '        "desc": "Create four separate folders on persistent volume(s) first (databases and thumbnails can be placed on an SSD/NVMe volume). %s Frameleaf Manager keeps original media in place and has Docker socket access to manage library services.",\n' "$esc_vols_label"
   printf '%s\n' '        "subitems": ['
   printf '%s\n' '          {'
   printf '%s\n' '            "key": "wizard_state",'
@@ -219,6 +272,18 @@ emit_wizard() {
   printf '%s\n' '              "regex": {'
   printf '%s\n' '                "expr": "/^[1-9][0-9]{3,4}$/",'
   printf '%s\n' '                "errorText": "Enter a local TCP port between 1024 and 65535."'
+  printf '%s\n' '              }'
+  printf '%s\n' '            }'
+  printf '%s\n' '          },'
+  printf '%s\n' '          {'
+  printf '%s\n' '            "key": "wizard_library_port",'
+  printf '%s\n' '            "desc": "Photo library web port (LAN access and DSM Firewall rule)",'
+  printf '%s\n' '            "defaultValue": "2283",'
+  printf '%s\n' '            "validator": {'
+  printf '%s\n' '              "allowBlank": false,'
+  printf '%s\n' '              "regex": {'
+  printf '%s\n' '                "expr": "/^[1-9][0-9]{3,4}$/",'
+  printf '%s\n' '                "errorText": "Enter a TCP port between 1024 and 65535."'
   printf '%s\n' '              }'
   printf '%s\n' '            }'
   printf '%s\n' '          }'

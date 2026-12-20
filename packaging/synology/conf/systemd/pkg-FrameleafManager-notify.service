@@ -1,0 +1,11 @@
+[Unit]
+Description=Frameleaf Manager DSM notification check
+After=pkgctl-FrameleafManager.service
+
+[Service]
+Type=oneshot
+User=FrameleafManager
+UMask=0077
+Environment=SYNOPKG_PKGDEST=/var/packages/FrameleafManager/target
+Environment=SYNOPKG_PKGVAR=/var/packages/FrameleafManager/var
+ExecStart=/var/packages/FrameleafManager/scripts/watch-notifications.sh

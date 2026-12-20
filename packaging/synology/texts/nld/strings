@@ -1,0 +1,15 @@
+[app]
+app_name = "Frameleaf Manager"
+app_desc = "Stel je Frameleaf-fotobibliotheek in en beheer deze op Synology DSM."
+
+[notify]
+install_complete_title = "Frameleaf Manager geïnstalleerd"
+install_complete_msg = "Frameleaf Manager is gereed. Open de app vanuit het DSM-hoofdmenu om de beheerdersconfiguratie te voltooien."
+upgrade_complete_title = "Frameleaf Manager bijgewerkt"
+upgrade_complete_msg = "Frameleaf Manager is bijgewerkt met behoud van je foto's, databases en back-ups."
+service_issue_title = "Frameleaf Manager vereist aandacht"
+service_issue_msg = "Frameleaf Manager heeft een probleem met de beschikbaarheid van opslag of containers gedetecteerd. Open Frameleaf Manager om dit te controleren."
+backup_failed_title = "Frameleaf-back-up vereist aandacht"
+backup_failed_msg = "Een geplande Frameleaf-back-up is niet voltooid. Open Frameleaf Manager om de back-upstatus te bekijken."
+update_available_title = "Frameleaf-update beschikbaar"
+update_available_msg = "Er staat een nieuwe Frameleaf-versie klaar om te bekijken in Frameleaf Manager."

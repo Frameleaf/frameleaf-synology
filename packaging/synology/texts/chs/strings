@@ -1,0 +1,15 @@
+[app]
+app_name = "Frameleaf Manager"
+app_desc = "在 Synology DSM 上设置并管理您的 Frameleaf 照片库。"
+
+[notify]
+install_complete_title = "已安装 Frameleaf Manager"
+install_complete_msg = "Frameleaf Manager 已就绪。请从 DSM 主菜单打开以完成管理员设置。"
+upgrade_complete_title = "已更新 Frameleaf Manager"
+upgrade_complete_msg = "Frameleaf Manager 已更新，同时保留了您的照片、数据库和备份。"
+service_issue_title = "Frameleaf Manager 需要关注"
+service_issue_msg = "Frameleaf Manager 检测到存储空间或容器可用性问题。请打开 Frameleaf Manager 进行查看。"
+backup_failed_title = "Frameleaf 备份需要关注"
+backup_failed_msg = "计划的 Frameleaf 备份未完成。请打开 Frameleaf Manager 检查备份状态。"
+update_available_title = "有可用的 Frameleaf 更新"
+update_available_msg = "新的 Frameleaf 版本已准备好在 Frameleaf Manager 中查看。"

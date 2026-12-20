@@ -1,0 +1,29 @@
+[FrameleafInstallComplete]
+Category: System
+Title: 已安装 Frameleaf Manager
+Subject: 已在 %HOSTNAME% 上安装 Frameleaf Manager
+Content: 已在 %HOSTNAME% (%DSM_VER%) 上安装 Frameleaf Manager。请从 DSM 主菜单打开 Frameleaf Manager 以完成管理员设置。
+
+[FrameleafUpgradeComplete]
+Category: System
+Title: 已更新 Frameleaf Manager
+Subject: 已在 %HOSTNAME% 上更新 Frameleaf Manager
+Content: 已在 %HOSTNAME% (%DSM_VER%) 上更新 Frameleaf Manager，同时保留了您的照片、数据库和备份。
+
+[FrameleafServiceIssue]
+Category: Important
+Title: Frameleaf Manager 需要关注
+Subject: %HOSTNAME% 上的 Frameleaf Manager 需要关注
+Content: Frameleaf Manager 在 %HOSTNAME% (%DSM_VER%) 上检测到存储空间或容器可用性问题。请在 DSM 中打开 Frameleaf Manager 查看状态与诊断信息。
+
+[FrameleafBackupFailed]
+Category: Important
+Title: Frameleaf 备份需要关注
+Subject: %HOSTNAME% 上的 Frameleaf 备份需要关注
+Content: %HOSTNAME% (%DSM_VER%) 上计划的 Frameleaf 备份未完成。请在 DSM 中打开 Frameleaf Manager 检查备份状态与日志。
+
+[FrameleafUpdateAvailable]
+Category: System
+Title: 有可用的 Frameleaf 更新
+Subject: %HOSTNAME% 有可用的 Frameleaf 更新
+Content: %HOSTNAME% (%DSM_VER%) 有新的 Frameleaf 版本可用。请在 DSM 中打开 Frameleaf Manager 查看发行说明并进行更新。

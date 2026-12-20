@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodic Frameleaf Manager DSM notification check
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Persistent=false
+Unit=pkg-FrameleafManager-notify.service
+
+[Install]
+WantedBy=timers.target

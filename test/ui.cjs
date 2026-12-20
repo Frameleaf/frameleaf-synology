@@ -65,7 +65,7 @@ const server = http.createServer(async (request, response) => {
   if (endpoint === 'remove-retained-database') { retainedDbs = retainedDbs.filter(r => r.path !== input.path); reply({ removed: true }); return; }
   if (endpoint === 'folders') {
     const p = input.path === '/' ? '/' : input.path;
-    if (p === '/volume1') reply({ path: '/volume1', parent: '/', folders: [{ name: 'documents', path: '/volume1/documents' }, { name: 'photos', path: '/volume1/photos' }], truncated: false });
+    if (p === '/volume1') reply({ path: '/volume1', parent: '/', folders: [{ name: 'documents', path: '/volume1/documents' }, { name: 'photo', path: '/volume1/photo' }, { name: 'photos', path: '/volume1/photos' }], truncated: false });
     else reply({ path: p, parent: '/volume1', folders: [{ name: 'archive', path: `${p}/archive` }], truncated: false });
     return;
   }
@@ -294,8 +294,35 @@ let base;
     await page.getByRole('navigation').getByRole('button', { name: 'Services', exact: true }).click();
     await page.getByRole('button', { name: 'Check connections', exact: true }).click();
     await page.getByText('Connected', { exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Synology environment', exact: true }).waitFor();
+    await page.getByText(/Open DSM over HTTPS/).waitFor();
+    await page.getByText(/Library port 2283/).waitFor();
+    await page.getByText(/Missing: @eaDir\/, #recycle\/, #snapshot\//).waitFor();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Server backup: Add Synology defaults exclusions -> save -> re-verify diagnostics OK
+    await page.getByRole('navigation').getByRole('button', { name: 'Server backup', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Add Synology defaults', exact: true }).click();
+    await page.getByText('Added Synology exclusions', { exact: true }).waitFor();
+    const exclusionsVal = await page.locator('#dialog textarea[name="exclusions"]').inputValue();
+    for (const pat of ['@eaDir/', '#recycle/', '#snapshot/', '@SynoResource', '@SynoEAStream']) {
+      assert(exclusionsVal.split('\n').includes(pat), `Expected ${pat} in exclusions`);
+    }
+    await page.getByRole('button', { name: 'Add Synology defaults', exact: true }).click();
+    await page.getByText('Synology exclusions already included', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Save settings', exact: true }).click();
+    await page.getByText('Server Backup settings saved.', { exact: true }).waitFor();
+
+    await page.getByRole('navigation').getByRole('button', { name: 'Services', exact: true }).click();
+    await page.getByRole('button', { name: 'Check connections', exact: true }).click();
+    await page.getByText('@eaDir/, #recycle/, #snapshot/ excluded', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+
     await page.getByRole('button', { name: 'External folders', exact: true }).click();
+    await page.getByText('Synology Photos detected', { exact: true }).waitFor();
+    await page.locator('[data-pick-synology-photo="/volume1/photo"]').click();
+    assert.equal(await page.getByLabel('Host folder on NAS', { exact: true }).inputValue(), '/volume1/photo');
     await page.getByLabel('Host folder on NAS', { exact: true }).fill('/volume1/documents');
     await page.getByLabel('Mount path inside server', { exact: true }).fill('/external/documents');
     await page.getByRole('button', { name: 'Add & apply', exact: true }).click();
@@ -415,6 +442,8 @@ let base;
     assert.equal(photoInstall.bootstrap.email, 'admin@example.com');
 
     await page.getByRole('navigation').getByRole('button', { name: 'Library setup', exact: true }).click();
+    await page.getByText('Synology Photos detected', { exact: true }).waitFor();
+    await page.locator('[data-pick-synology-photo="/volume1/photo"]').waitFor();
     await page.getByRole('button', { name: 'Import settings', exact: true }).click();
     await page.getByRole('button', { name: 'Edit settings', exact: true }).click();
     await page.getByText(/these settings as they are: oauth/).waitFor();
@@ -427,6 +456,9 @@ let base;
     assert.equal(calls.filter(c => c.endpoint === 'source-settings').at(-1).input.settings, null);
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Create a new library', exact: true }).click();
+    await page.locator('#dialog [data-pick-synology-photo="/volume1/photo"]').click();
+    assert.equal(await page.getByLabel('Media folder', { exact: true }).inputValue(), '/volume1/photo');
+    await page.getByLabel('Media folder', { exact: true }).selectOption('/volume1/photos');
     assert.equal(await page.getByLabel('Library web port', { exact: true }).inputValue(), '2291');
     assert.equal(await page.getByLabel('Machine learning', { exact: true }).inputValue(), 'true', 'A detected GPU turns machine learning on by default');
     await page.getByLabel('Library web port', { exact: true }).fill('4567');
@@ -440,6 +472,12 @@ let base;
     assert.equal(calls.filter(call => call.endpoint === 'install').length, 3);
 
     await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('heading', { name: 'Synology Reverse Proxy & HTTPS', exact: true }).waitFor();
+    await page.getByText(/Upgrade: \$http_upgrade/).waitFor();
+    await page.getByText(/Connection: \$connection_upgrade/).waitFor();
+    await page.getByText(/client_max_body_size 0/).waitFor();
+    await page.getByRole('button', { name: 'Copy Reverse Proxy settings', exact: true }).click();
+    await page.locator('#toast').waitFor({ state: 'visible' });
     await page.setViewportSize({ width: 760, height: 740 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     signedIn = false;
