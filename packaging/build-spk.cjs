@@ -6,6 +6,44 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { gzipSync } = require('node:zlib');
 
+const ICON_SIZES = [16, 24, 32, 48, 64, 72, 256];
+
+function copyRegularTree(sourceDir, targetDir) {
+  const resolvedSource = path.resolve(sourceDir);
+  const rootStat = fs.lstatSync(resolvedSource);
+  assert(rootStat.isDirectory() && fs.realpathSync(resolvedSource) === resolvedSource,
+    `Package directory must be a regular directory without symlinks: ${sourceDir}`);
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const entry of fs.readdirSync(resolvedSource).sort()) {
+    const src = path.join(resolvedSource, entry);
+    const dst = path.join(targetDir, entry);
+    const stat = fs.lstatSync(src);
+    assert(fs.realpathSync(src) === src, `Package member must not traverse symlinks: ${src}`);
+    if (stat.isDirectory()) {
+      copyRegularTree(src, dst);
+    } else {
+      assert(stat.isFile(), `Package member must be a regular file or directory: ${src}`);
+      fs.copyFileSync(src, dst);
+    }
+  }
+}
+
+function computeExtractSizeKib(root) {
+  let totalKib = 0;
+  const visit = (current) => {
+    const stat = fs.lstatSync(current);
+    assert(stat.isFile() || stat.isDirectory(), 'Package members must be regular files or directories');
+    if (stat.isDirectory()) {
+      totalKib += 1;
+      for (const entry of fs.readdirSync(current).sort()) visit(path.join(current, entry));
+    } else {
+      totalKib += Math.max(1, Math.ceil(stat.size / 1024));
+    }
+  };
+  visit(root);
+  return totalKib;
+}
+
 function archive(root, output) {
   const members = [];
   const visit = (name) => {
@@ -59,13 +97,26 @@ async function buildSpk(manifestFile, sdkUi, output, version, verification = {})
     for (const folder of ['scripts', 'conf', 'WIZARD_UIFILES']) fs.cpSync(path.join(source, folder), path.join(stage, folder), { recursive: true });
     for (const name of ['PACKAGE_ICON.PNG', 'PACKAGE_ICON_256.PNG']) fs.copyFileSync(path.join(source, name), path.join(stage, name));
     fs.copyFileSync(path.join(stage, 'PACKAGE_ICON_256.PNG'), path.join(payload, 'ui/images/icon.png'));
+    for (const size of ICON_SIZES) {
+      const iconName = `icon_${size}.png`;
+      const iconFile = path.resolve(source, 'icons', iconName);
+      assert(fs.lstatSync(iconFile).isFile() && fs.realpathSync(iconFile) === iconFile,
+        `Icon assets must be regular files without symlinks: ${iconName}`);
+      fs.copyFileSync(iconFile, path.join(payload, 'ui/images', iconName));
+    }
+    copyRegularTree(path.join(source, 'texts'), path.join(payload, 'ui/texts'));
     for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) fs.copyFileSync(path.join(__dirname, '..', name), path.join(stage, name));
-    fs.writeFileSync(path.join(stage, 'INFO'), fs.readFileSync(path.join(source, 'INFO.in'), 'utf8').replace('@VERSION@', version));
     const compose = fs.readFileSync(path.join(source, 'compose.yaml.in'), 'utf8').replace('@MANAGER_REF@', manifest.image);
     assert(!/@[A-Z_]+@/.test(compose));
     fs.writeFileSync(path.join(payload, 'project/compose.yaml'), compose);
     fs.copyFileSync(path.join(source, 'runtime.cjs'), path.join(payload, 'project/runtime.cjs'));
     fs.writeFileSync(path.join(payload, 'project/manager-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+    const extractSize = computeExtractSizeKib(payload);
+    const info = fs.readFileSync(path.join(source, 'INFO.in'), 'utf8')
+      .replace('@VERSION@', version)
+      .replace('@EXTRACTSIZE@', String(extractSize));
+    assert(!/(@[A-Z_]+@)/.test(info));
+    fs.writeFileSync(path.join(stage, 'INFO'), info);
     const payloadTar = path.join(temp, 'payload.tar');
     archive(payload, payloadTar);
     fs.writeFileSync(path.join(stage, 'package.tgz'), gzipSync(fs.readFileSync(payloadTar), { level: 9 }));

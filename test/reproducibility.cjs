@@ -43,6 +43,11 @@ const run = (program, args) => {
  for(const file of ['scripts/preinst','scripts/start-stop-status'])assert.equal(fs.statSync(path.join(unpack,file)).mode & 0o777,0o755);
  assert.equal(fs.statSync(path.join(payload,'ui/setup.cgi')).mode & 0o777,0o755);
  assert.equal(fs.statSync(path.join(payload,'ui/FrameleafManager.js')).mode & 0o777,0o644);
+ const info=fs.readFileSync(path.join(unpack,'INFO'),'utf8');
+ for(const expected of ['displayname="Frameleaf Manager"','support_url="https://frameleaf.app/help/"','report_url="https://frameleaf.app/help/"','helpurl="https://frameleaf.app/docs/nas/synology/"','precheckstartstop="yes"'])assert(info.includes(expected),`INFO missing ${expected}`);
+ assert.match(info,/^extractsize="[1-9][0-9]*"$/m);
+ for(const size of [16,24,32,48,64,72,256])assert.equal(fs.statSync(path.join(payload,`ui/images/icon_${size}.png`)).mode & 0o777,0o644);
+ assert.equal(fs.statSync(path.join(payload,'ui/texts/enu/strings')).mode & 0o777,0o644);
  assert(fs.readFileSync(path.join(unpack,'LICENSE')).equals(fs.readFileSync(path.join(__dirname,'../LICENSE'))));
  console.log('PASS: SPK bytes reproduce from synthetic authenticated-manifest and SDK fixtures.');
 })().catch(error=>{console.error(error.message);process.exitCode=1}).finally(()=>fs.rmSync(directory,{recursive:true,force:true}));
