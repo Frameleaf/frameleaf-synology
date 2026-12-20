@@ -110,6 +110,12 @@ async function buildSpk(manifestFile, sdkUi, output, version, verification = {})
     assert(!/@[A-Z_]+@/.test(compose));
     fs.writeFileSync(path.join(payload, 'project/compose.yaml'), compose);
     fs.copyFileSync(path.join(source, 'runtime.cjs'), path.join(payload, 'project/runtime.cjs'));
+    for (const name of ['FrameleafManager.sc', 'syslog-ng.conf', 'logrotate.conf']) {
+      const file = path.resolve(source, name);
+      assert(fs.lstatSync(file).isFile() && fs.realpathSync(file) === file,
+        `Project assets must be regular files without symlinks: ${name}`);
+      fs.copyFileSync(file, path.join(payload, 'project', name));
+    }
     fs.writeFileSync(path.join(payload, 'project/manager-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     const extractSize = computeExtractSizeKib(payload);
     const info = fs.readFileSync(path.join(source, 'INFO.in'), 'utf8')
