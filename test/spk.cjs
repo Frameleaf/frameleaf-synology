@@ -60,6 +60,12 @@ const image = process.env.MANAGER_TEST_IMAGE || 'frameleaf-manager:test';
   assert(compose.includes('cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]') && compose.includes('MANAGER_FOLDER_ROOT: ${FOLDER_ROOTS}'));
   assert.equal(fs.readFileSync(path.join(payload, 'manager-ui/app.js'), 'utf8'), fs.readFileSync(path.join(__dirname, '../ui/app.js'), 'utf8'));
   assert(fs.statSync(path.join(unpack, 'scripts/preinst')).mode & 0o111);
+  for (const wizardScript of ['install_uifile.sh', 'upgrade_uifile.sh']) {
+    const wizardPath = path.join(unpack, 'WIZARD_UIFILES', wizardScript);
+    if (fs.existsSync(wizardPath)) {
+      assert.equal(fs.statSync(wizardPath).mode & 0o777, 0o755, `${wizardScript} must be executable (0755)`);
+    }
+  }
   for (const folder of ['manager-state', 'media', 'databases', 'backups']) fs.mkdirSync(path.join(directory, folder));
   fs.mkdirSync(path.join(directory, '@appdata/FrameleafManager'), { recursive: true });
   const script = `set -eu
@@ -187,12 +193,106 @@ test "$(stat -c %a /volume2/manager-state)" = 700
 export SYNOPKG_PKGDEST=/volume1/unpack/payload SYNOPKG_PKGVAR=/volume1/@appdata/FrameleafManager
 sh /volume1/unpack/scripts/postupgrade
 test -d /volume1/media && test -d /volume1/databases && test -d /volume1/manager-state
+# Multi-SAN additional hostnames: normalization, deduplication, ALLOWED_ORIGINS, connect.json, and multi-host CA verification.
+mkdir -p /tmp/multi-stage/project /tmp/multi-stage/ui /tmp/multi-appdata
+cp /volume1/unpack/payload/project/compose.yaml /tmp/multi-stage/project/compose.yaml
+cp /volume1/unpack/payload/ui/config /tmp/multi-stage/ui/config
+(
+  set -eu
+  export SYNOPKG_PKGINST_TEMP_DIR=/tmp/multi-stage SYNOPKG_PKGVAR=/tmp/multi-appdata SYNOPKG_PKGDEST_VOL=/volume1
+  export wizard_state=/volume1/manager-state wizard_media=/volume1/media wizard_databases=/volume1/databases wizard_backups=/volume1/backups
+  export wizard_hostname=nas.example wizard_dsm_port=5001 wizard_manager_port=9443
+  export wizard_additional_hosts='NAS.synology.me, 192.168.1.50, nas.example, nas.synology.me'
+  sh /volume1/unpack/scripts/preinst
+  grep -qx 'ADDITIONAL_HOSTS=nas.synology.me,192.168.1.50' /tmp/multi-stage/project/retained.env
+  grep -qx 'ALLOWED_ORIGINS=https://nas.example:5001,https://nas.synology.me:5001,https://192.168.1.50:5001' /tmp/multi-stage/project/.env
+  test "$(jq -c . /tmp/multi-stage/ui/connect.json)" = '{"managerOrigin":"https://nas.example:5001","dsmOrigin":"https://nas.example:5001","allowedOrigins":["https://nas.example:5001","https://nas.synology.me:5001","https://192.168.1.50:5001"]}'
+  openssl verify -CAfile /tmp/multi-stage/project/ca.crt -verify_hostname nas.example /tmp/multi-stage/project/ca.crt >/dev/null
+  openssl verify -CAfile /tmp/multi-stage/project/ca.crt -verify_hostname nas.synology.me /tmp/multi-stage/project/ca.crt >/dev/null
+  openssl verify -CAfile /tmp/multi-stage/project/ca.crt -verify_hostname 192.168.1.50 /tmp/multi-stage/project/ca.crt >/dev/null
+  openssl verify -CAfile /tmp/multi-stage/project/ca.crt -verify_ip 192.168.1.50 /tmp/multi-stage/project/ca.crt >/dev/null
+  # Invalid additional hostnames must be rejected cleanly.
+  if wizard_additional_hosts='https://bad.example' sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+  if wizard_additional_hosts='bad.example:5001' sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+  if wizard_additional_hosts='a.example,,b.example' sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+  if wizard_additional_hosts='a.example,' sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+  too_many='h1.example,h2.example,h3.example,h4.example,h5.example,h6.example,h7.example,h8.example,h9.example,h10.example,h11.example,h12.example,h13.example,h14.example,h15.example,h16.example,h17.example'
+  if wizard_additional_hosts="$too_many" sh /volume1/unpack/scripts/preinst 2>/dev/null; then exit 1; fi
+)
+# UPGRADE backward compatibility (legacy 7-key manager.env without ADDITIONAL_HOSTS) and wizard_reconfigure=true re-issuing ca.crt under the same ca.key.
+mkdir -p /tmp/upg-stage/project /tmp/upg-stage/ui /tmp/upg-appdata
+cp /volume1/unpack/payload/project/compose.yaml /tmp/upg-stage/project/compose.yaml
+cp /volume1/unpack/payload/ui/config /tmp/upg-stage/ui/config
+cat > /tmp/upg-appdata/manager.env <<'LEGACY'
+STATE=/volume1/manager-state
+MEDIA=/volume1/media
+DATABASES=/volume1/databases
+BACKUPS=/volume1/backups
+HOSTNAME=nas.example
+DSM_PORT=5001
+MANAGER_PORT=9443
+LEGACY
+cp /volume1/@appdata/FrameleafManager/ca.crt /tmp/upg-appdata/ca.crt
+cp /volume1/@appdata/FrameleafManager/ca.key /tmp/upg-appdata/ca.key
+(
+  set -eu
+  unset wizard_state wizard_media wizard_databases wizard_backups wizard_hostname wizard_dsm_port wizard_manager_port wizard_additional_hosts wizard_reconfigure
+  export SYNOPKG_PKGINST_TEMP_DIR=/tmp/upg-stage SYNOPKG_PKGVAR=/tmp/upg-appdata SYNOPKG_PKGDEST_VOL=/volume1 SYNOPKG_PKG_STATUS=UPGRADE
+  # Silent UPGRADE (wizard_reconfigure not true) preserves legacy 7-key retained settings and leaves CA untouched.
+  orig_ca=$(sha256sum /tmp/upg-appdata/ca.crt /tmp/upg-appdata/ca.key)
+  wizard_hostname=ignored.example wizard_additional_hosts=ignored2.example sh /volume1/unpack/scripts/preinst
+  grep -qx 'HOSTNAME=nas.example' /tmp/upg-stage/project/retained.env
+  grep -qx 'ADDITIONAL_HOSTS=' /tmp/upg-stage/project/retained.env
+  test "$(sha256sum /tmp/upg-stage/project/ca.crt /tmp/upg-stage/project/ca.key | sed 's|/tmp/upg-stage/project/|/tmp/upg-appdata/|g')" = "$orig_ca"
+  # UPGRADE with wizard_reconfigure=true updates primary + additional hosts and re-issues ca.crt under the SAME ca.key.
+  wizard_reconfigure=true wizard_hostname=nas-reconf.example wizard_additional_hosts='ddns.synology.me, 10.0.0.5' sh /volume1/unpack/scripts/preinst
+  grep -qx 'HOSTNAME=nas-reconf.example' /tmp/upg-stage/project/retained.env
+  grep -qx 'ADDITIONAL_HOSTS=ddns.synology.me,10.0.0.5' /tmp/upg-stage/project/retained.env
+  grep -qx 'MANAGER_ORIGIN=https://nas-reconf.example:5001' /tmp/upg-stage/project/.env
+  grep -qx 'ALLOWED_ORIGINS=https://nas-reconf.example:5001,https://ddns.synology.me:5001,https://10.0.0.5:5001' /tmp/upg-stage/project/.env
+  test "$(jq -c . /tmp/upg-stage/ui/connect.json)" = '{"managerOrigin":"https://nas-reconf.example:5001","dsmOrigin":"https://nas-reconf.example:5001","allowedOrigins":["https://nas-reconf.example:5001","https://ddns.synology.me:5001","https://10.0.0.5:5001"]}'
+  cmp /tmp/upg-stage/project/ca.key /tmp/upg-appdata/ca.key
+  openssl verify -CAfile /tmp/upg-stage/project/ca.crt -verify_hostname nas-reconf.example /tmp/upg-stage/project/ca.crt >/dev/null
+  openssl verify -CAfile /tmp/upg-stage/project/ca.crt -verify_hostname ddns.synology.me /tmp/upg-stage/project/ca.crt >/dev/null
+  openssl verify -CAfile /tmp/upg-stage/project/ca.crt -verify_hostname 10.0.0.5 /tmp/upg-stage/project/ca.crt >/dev/null
+  openssl verify -CAfile /tmp/upg-stage/project/ca.crt -verify_ip 10.0.0.5 /tmp/upg-stage/project/ca.crt >/dev/null
+  SYNOPKG_PKGDEST=/tmp/upg-stage sh /volume1/unpack/scripts/postupgrade
+  # UPGRADE with wizard_reconfigure=true and empty wizard_additional_hosts clears ADDITIONAL_HOSTS.
+  wizard_reconfigure=true wizard_additional_hosts='' sh /volume1/unpack/scripts/preinst
+  grep -qx 'HOSTNAME=nas-reconf.example' /tmp/upg-stage/project/retained.env
+  grep -qx 'ADDITIONAL_HOSTS=' /tmp/upg-stage/project/retained.env
+  test "$(jq -c . /tmp/upg-stage/ui/connect.json)" = '{"managerOrigin":"https://nas-reconf.example:5001","dsmOrigin":"https://nas-reconf.example:5001","allowedOrigins":["https://nas-reconf.example:5001"]}'
+  cmp /tmp/upg-stage/project/ca.key /tmp/upg-appdata/ca.key
+  openssl verify -CAfile /tmp/upg-stage/project/ca.crt -verify_hostname nas-reconf.example /tmp/upg-stage/project/ca.crt >/dev/null
+)
+# start-stop-status prestart & prestop checks with real /volume1 and /volume2 mountpoints.
+mkdir -p /tmp/sss-bin /tmp/sss-missing/project
+cat > /tmp/sss-bin/systemctl <<'SHIM'
+#!/bin/sh
+case "$1 $2 $3" in
+  "is-active --quiet pkgctl-FrameleafManager.service") exit "\${FRAMELEAF_TEST_UNIT_STATUS:-0}" ;;
+  "is-active --quiet pkgctl-ContainerManager.service") exit "\${FRAMELEAF_TEST_CM_STATUS:-0}" ;;
+  *) exit 4 ;;
+esac
+SHIM
+chmod 755 /tmp/sss-bin/systemctl
+PATH="/tmp/sss-bin:$PATH" FRAMELEAF_TEST_CM_STATUS=0 SYNOPKG_PKGDEST=/volume1/unpack/payload SYNOPKG_TEMP_LOGFILE=/tmp/sss-ok.log sh /volume1/unpack/scripts/start-stop-status prestart
+PATH="/tmp/sss-bin:$PATH" SYNOPKG_PKGDEST=/volume1/unpack/payload sh /volume1/unpack/scripts/start-stop-status prestop
+if PATH="/tmp/sss-bin:$PATH" FRAMELEAF_TEST_CM_STATUS=3 SYNOPKG_PKGDEST=/volume1/unpack/payload SYNOPKG_TEMP_LOGFILE=/tmp/sss-cm.log sh /volume1/unpack/scripts/start-stop-status prestart; then exit 1; fi
+grep -q 'Container Manager' /tmp/sss-cm.log
+sed 's|STATE=/volume2/manager-state|STATE=/volume99/manager-state|' /volume1/unpack/payload/project/retained.env > /tmp/sss-missing/project/retained.env
+if PATH="/tmp/sss-bin:$PATH" FRAMELEAF_TEST_CM_STATUS=0 SYNOPKG_PKGDEST=/tmp/sss-missing SYNOPKG_TEMP_LOGFILE=/tmp/sss-vol.log sh /volume1/unpack/scripts/start-stop-status prestart; then exit 1; fi
+grep -q '/volume99' /tmp/sss-vol.log
 # Restore the fixture env owner for host Compose after the package-user upgrade checks.
 chown ${process.getuid()}:${process.getgid()} /volume1/unpack/payload/project/.env
 cat /volume1/unpack/payload/ui/connect.json`;
   const connection = execFileSync('docker', ['run', '--rm', '--mount', `type=bind,source=${directory},target=/volume1`,
     '--entrypoint', '/bin/sh', image, '-c', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  assert.deepEqual(JSON.parse(connection), { managerOrigin: 'https://nas.example:5001', dsmOrigin: 'https://nas.example:5001' });
+  assert.deepEqual(JSON.parse(connection), {
+    managerOrigin: 'https://nas.example:5001',
+    dsmOrigin: 'https://nas.example:5001',
+    allowedOrigins: ['https://nas.example:5001'],
+  });
   const proxy = fs.readFileSync(path.join(payload, 'project/manager.conf'), 'utf8');
   assert(proxy.includes('location ^~ /frameleaf-manager/') && proxy.includes('proxy_ssl_verify on;') && proxy.includes('proxy_ssl_name nas.example;'));
   assert(proxy.includes('proxy_http_version 1.1;') && proxy.includes('proxy_buffering off;') && proxy.includes('proxy_read_timeout 300s;') && proxy.includes('proxy_send_timeout 300s;'));
@@ -241,11 +341,20 @@ cat /volume1/unpack/payload/ui/connect.json`;
   assert.deepEqual(model.services.manager.security_opt, ['no-new-privileges:true']);
   // macOS has no DSM systemd; only that external interface is a fixture.
   const bin = path.join(directory, 'bin'); fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'systemctl'), '#!/bin/sh\n[ "$1 $2 $3" = "is-active --quiet pkgctl-FrameleafManager.service" ] || exit 4\nexit "$FRAMELEAF_TEST_UNIT_STATUS"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'systemctl'),
+    '#!/bin/sh\ncase "$1 $2 $3" in\n  "is-active --quiet pkgctl-FrameleafManager.service") exit "${FRAMELEAF_TEST_UNIT_STATUS:-0}" ;;\n  "is-active --quiet pkgctl-ContainerManager.service") exit "${FRAMELEAF_TEST_CM_STATUS:-0}" ;;\n  *) exit 4 ;;\nesac\n',
+    { mode: 0o755 });
   const status = value => execFileSync('sh', [path.join(unpack, 'scripts/start-stop-status'), 'status'],
     { env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, SYNOPKG_PKGDEST: payload, FRAMELEAF_TEST_UNIT_STATUS: value }, stdio: 'ignore' });
   status('0');
   assert.throws(() => status('3'), error => error.status === 3);
+  execFileSync('sh', [path.join(unpack, 'scripts/start-stop-status'), 'prestop'],
+    { env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, SYNOPKG_PKGDEST: payload }, stdio: 'ignore' });
+  const cmLog = path.join(directory, 'prestart-cm.log');
+  assert.throws(() => execFileSync('sh', [path.join(unpack, 'scripts/start-stop-status'), 'prestart'],
+    { env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, SYNOPKG_PKGDEST: payload, SYNOPKG_TEMP_LOGFILE: cmLog, FRAMELEAF_TEST_CM_STATUS: '3' }, stdio: 'ignore' }),
+    error => error.status === 1);
+  assert(fs.readFileSync(cmLog, 'utf8').includes('Container Manager'), 'prestart must report inactive Container Manager to SYNOPKG_TEMP_LOGFILE');
   const privilege = JSON.parse(fs.readFileSync(path.join(unpack, 'conf/privilege'), 'utf8'));
   assert.deepEqual(privilege, { defaults: { 'run-as': 'package' }, username: 'FrameleafManager' }, 'Unsigned DSM packages must keep every control script unprivileged');
   console.log('PASS: authenticated SPK assembly, native UI ownership, Manager-only pinned image, read-only UI, actual preinst/postinst/upgrade scripts, invalid settings refused and host data preserved. Manager trust responses were explicit fixtures. SDK input: ' + (process.env.DSM_SDK_UI ? 'actual vendor output' : 'synthetic fixture'));

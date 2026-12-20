@@ -7,7 +7,20 @@ umask 077
 stage=$SYNOPKG_PKGINST_TEMP_DIR
 [ -f "$stage/project/compose.yaml" ] && [ -f "$stage/ui/config" ] || exit 1
 command -v curl >/dev/null && command -v jq >/dev/null || { echo 'DSM curl and jq are required for administrator setup.' >&2; exit 1; }
+retained_hostname=''
+retained_additional_hosts=''
 if [ "${SYNOPKG_PKG_STATUS:-INSTALL}" = UPGRADE ]; then
+  # Capture incoming wizard values before reading retained.env so reconfigure can override selectively.
+  in_state=${wizard_state:-}
+  in_media=${wizard_media:-}
+  in_databases=${wizard_databases:-}
+  in_backups=${wizard_backups:-}
+  in_hostname=${wizard_hostname:-}
+  in_dsm_port=${wizard_dsm_port:-}
+  in_manager_port=${wizard_manager_port:-}
+  in_additional_hosts_set=${wizard_additional_hosts+yes}
+  in_additional_hosts=${wizard_additional_hosts:-}
+  wizard_additional_hosts=''
   # DSM recreates package links after preinst; permanent @appdata survives upgrades.
   retained="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGDEST_VOL:?Missing DSM package volume}/@appdata/FrameleafManager}/manager.env"
   [ -f "$retained" ] && [ ! -L "$retained" ] || exit 1
@@ -22,12 +35,25 @@ if [ "${SYNOPKG_PKG_STATUS:-INSTALL}" = UPGRADE ]; then
       DATABASES) wizard_databases=$value ;; BACKUPS) wizard_backups=$value ;;
       HOSTNAME) wizard_hostname=$value ;; DSM_PORT) wizard_dsm_port=$value ;;
       MANAGER_PORT) wizard_manager_port=$value ;;
+      ADDITIONAL_HOSTS) wizard_additional_hosts=$value ;;
       *) exit 1 ;;
     esac
   done < "$retained"
   for key in STATE MEDIA DATABASES BACKUPS HOSTNAME DSM_PORT MANAGER_PORT; do
     case "$seen" in *"|$key|"*) ;; *) exit 1 ;; esac
   done
+  retained_hostname=$(printf '%s' "$wizard_hostname" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  retained_additional_hosts=$(printf '%s' "$wizard_additional_hosts" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  if [ "${wizard_reconfigure:-false}" = true ]; then
+    [ -n "$in_state" ] && wizard_state=$in_state
+    [ -n "$in_media" ] && wizard_media=$in_media
+    [ -n "$in_databases" ] && wizard_databases=$in_databases
+    [ -n "$in_backups" ] && wizard_backups=$in_backups
+    [ -n "$in_hostname" ] && wizard_hostname=$in_hostname
+    [ -n "$in_dsm_port" ] && wizard_dsm_port=$in_dsm_port
+    [ -n "$in_manager_port" ] && wizard_manager_port=$in_manager_port
+    [ -n "$in_additional_hosts_set" ] && wizard_additional_hosts=$in_additional_hosts
+  fi
 fi
 folder_err=''
 directory() {
@@ -123,28 +149,77 @@ done
 [ "$wizard_state" != "$wizard_media" ] && [ "$wizard_state" != "$wizard_databases" ] &&
 [ "$wizard_state" != "$wizard_backups" ] && [ "$wizard_media" != "$wizard_databases" ] &&
 [ "$wizard_media" != "$wizard_backups" ] && [ "$wizard_databases" != "$wizard_backups" ] || exit 1
-printf '%s\n' "${wizard_hostname:-}" | awk '
-  length($0) < 1 || length($0) > 253 || $0 ~ /[^A-Za-z0-9.-]/ {exit 1}
-  { n=split($0, parts, "."); numeric=1
-    for(i=1;i<=n;i++) {
-      if(length(parts[i])<1 || length(parts[i])>63 || parts[i] ~ /^-/ || parts[i] ~ /-$/) exit 1
-      if(parts[i] !~ /^[0-9]+$/) numeric=0
-    }
-    if(numeric) { if(n!=4) exit 1; for(i=1;i<=n;i++) if(parts[i]>255 || parts[i] ~ /^0[0-9]/) exit 1 }
-    else if(parts[n] ~ /^[0-9]+$/) exit 1
-  }' || { echo 'Use a DNS hostname or IPv4 address without scheme, port or credentials.' >&2; exit 1; }
+validate_host() {
+  printf '%s\n' "$1" | awk '
+    NR > 1 || length($0) < 1 || length($0) > 253 || $0 ~ /[^A-Za-z0-9.-]/ {exit 1}
+    { n=split($0, parts, "."); numeric=1
+      for(i=1;i<=n;i++) {
+        if(length(parts[i])<1 || length(parts[i])>63 || parts[i] ~ /^-/ || parts[i] ~ /-$/) exit 1
+        if(parts[i] !~ /^[0-9]+$/) numeric=0
+      }
+      if(numeric) { if(n!=4) exit 1; for(i=1;i<=n;i++) if(parts[i]>255 || parts[i] ~ /^0[0-9]/) exit 1 }
+      else if(parts[n] ~ /^[0-9]+$/) exit 1
+    }'
+}
+validate_host "${wizard_hostname:-}" || { echo 'Use a DNS hostname or IPv4 address without scheme, port or credentials.' >&2; exit 1; }
 for port in "${wizard_dsm_port:-}" "${wizard_manager_port:-}"; do
   case "$port" in ''|*[!0-9]*|0*) exit 1 ;; esac
   [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
 done
 [ "$wizard_manager_port" -ge 1024 ] && [ "$wizard_manager_port" != "$wizard_dsm_port" ] || exit 1
 wizard_hostname=$(printf '%s' "$wizard_hostname" | LC_ALL=C tr '[:upper:]' '[:lower:]')
-dsm_origin="https://$wizard_hostname:$wizard_dsm_port"
-[ "$wizard_dsm_port" != 443 ] || dsm_origin="https://$wizard_hostname"
+raw_additional=${wizard_additional_hosts:-}
+case "$raw_additional" in *'
+'*) echo 'Additional hostnames must be comma-separated DNS hostnames or IPv4 addresses without scheme, port or credentials.' >&2; exit 1 ;; esac
+raw_additional=${raw_additional#"${raw_additional%%[! 	]*}"}
+raw_additional=${raw_additional%"${raw_additional##*[! 	]}"}
+additional_hosts=''
+additional_count=0
+if [ -n "$raw_additional" ]; then
+  rest_hosts="$raw_additional,"
+  while [ -n "$rest_hosts" ]; do
+    seg=${rest_hosts%%,*}
+    rest_hosts=${rest_hosts#*,}
+    seg=${seg#"${seg%%[! 	]*}"}
+    seg=${seg%"${seg##*[! 	]}"}
+    validate_host "$seg" || { echo 'Additional hostnames must be comma-separated DNS hostnames or IPv4 addresses without scheme, port or credentials.' >&2; exit 1; }
+    seg=$(printf '%s' "$seg" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+    additional_count=$((additional_count + 1))
+    [ "$additional_count" -le 16 ] || { echo 'At most 16 additional hostnames are supported.' >&2; exit 1; }
+    if [ "$seg" = "$wizard_hostname" ]; then
+      continue
+    fi
+    case ",$additional_hosts," in
+      *",$seg,"*) continue ;;
+    esac
+    additional_hosts="$additional_hosts${additional_hosts:+,}$seg"
+  done
+fi
+format_origin() {
+  if [ "$wizard_dsm_port" = 443 ]; then
+    printf 'https://%s' "$1"
+  else
+    printf 'https://%s:%s' "$1" "$wizard_dsm_port"
+  fi
+}
+dsm_origin=$(format_origin "$wizard_hostname")
 manager_origin=$dsm_origin
+allowed_origins=$dsm_origin
+allowed_origins_json="\"$dsm_origin\""
+if [ -n "$additional_hosts" ]; then
+  rest_hosts="$additional_hosts,"
+  while [ -n "$rest_hosts" ]; do
+    h=${rest_hosts%%,*}
+    rest_hosts=${rest_hosts#*,}
+    h_origin=$(format_origin "$h")
+    allowed_origins="$allowed_origins,$h_origin"
+    allowed_origins_json="$allowed_origins_json,\"$h_origin\""
+  done
+fi
 {
   printf 'STATE=%s\nMEDIA=%s\nDATABASES=%s\nBACKUPS=%s\n' "$wizard_state" "$wizard_media" "$wizard_databases" "$wizard_backups"
   printf 'HOSTNAME=%s\nDSM_PORT=%s\nMANAGER_PORT=%s\n' "$wizard_hostname" "$wizard_dsm_port" "$wizard_manager_port"
+  printf 'ADDITIONAL_HOSTS=%s\n' "$additional_hosts"
 } > "$stage/project/retained.env"
 cat "$stage/project/retained.env" > "$stage/project/.env"
 # Server Backup protects folders anywhere on the NAS, so every volume is mapped into Manager at its own path.
@@ -160,13 +235,44 @@ done
 [ -n "$folder_roots" ] || { echo 'No /volumeN storage volume was found.' >&2; exit 1; }
 printf 'FOLDER_ROOTS=%s\n' "$folder_roots" >> "$stage/project/.env"
 # DSM does not populate SYNOPKG_PKGDEST during preinst; its package target link is stable.
-printf 'MANAGER_ORIGIN=%s\nDSM_ORIGIN=%s\nUI_HOST=/var/packages/FrameleafManager/target/manager-ui\nTLS_HOST=/var/packages/FrameleafManager/target/project\n' "$manager_origin" "$dsm_origin" >> "$stage/project/.env"
-printf '{"managerOrigin":"%s","dsmOrigin":"%s"}\n' "$manager_origin" "$dsm_origin" > "$stage/ui/connect.json"
+printf 'MANAGER_ORIGIN=%s\nDSM_ORIGIN=%s\nALLOWED_ORIGINS=%s\nUI_HOST=/var/packages/FrameleafManager/target/manager-ui\nTLS_HOST=/var/packages/FrameleafManager/target/project\n' "$manager_origin" "$dsm_origin" "$allowed_origins" >> "$stage/project/.env"
+printf '{"managerOrigin":"%s","dsmOrigin":"%s","allowedOrigins":[%s]}\n' "$manager_origin" "$dsm_origin" "$allowed_origins_json" > "$stage/ui/connect.json"
 chmod 644 "$stage/ui/connect.json" # Public connection metadata; no credentials or claim key.
 # Keep the package CA distinct from any legacy server certificate and private key.
 tls_var="${SYNOPKG_PKGVAR:-${SYNOPKG_PKGDEST_VOL:?Missing DSM package volume}/@appdata/FrameleafManager}"
 san="DNS:$wizard_hostname"
 case "$wizard_hostname" in *[!0-9.]* ) ;; *) san="$san,IP:$wizard_hostname" ;; esac
+if [ -n "$additional_hosts" ]; then
+  rest_hosts="$additional_hosts,"
+  while [ -n "$rest_hosts" ]; do
+    h=${rest_hosts%%,*}
+    rest_hosts=${rest_hosts#*,}
+    san="$san,DNS:$h"
+    case "$h" in *[!0-9.]* ) ;; *) san="$san,IP:$h" ;; esac
+  done
+fi
+verify_ca_host() {
+  h=$1
+  flag=${2:-}
+  if [ -n "$flag" ]; then
+    openssl verify "$flag" -CAfile "$stage/project/ca.crt" -verify_hostname "$h" "$stage/project/ca.crt" >/dev/null 2>&1 || return 1
+    case "$h" in *[!0-9.]* ) ;; *) openssl verify "$flag" -CAfile "$stage/project/ca.crt" -verify_ip "$h" "$stage/project/ca.crt" >/dev/null 2>&1 || return 1 ;; esac
+  else
+    openssl verify -CAfile "$stage/project/ca.crt" -verify_hostname "$h" "$stage/project/ca.crt" >/dev/null 2>&1 || return 1
+    case "$h" in *[!0-9.]* ) ;; *) openssl verify -CAfile "$stage/project/ca.crt" -verify_ip "$h" "$stage/project/ca.crt" >/dev/null 2>&1 || return 1 ;; esac
+  fi
+}
+verify_all_ca_hosts() {
+  verify_ca_host "$wizard_hostname" || return 1
+  if [ -n "$additional_hosts" ]; then
+    rest_hosts="$additional_hosts,"
+    while [ -n "$rest_hosts" ]; do
+      h=${rest_hosts%%,*}
+      rest_hosts=${rest_hosts#*,}
+      verify_ca_host "$h" || return 1
+    done
+  fi
+}
 # OpenSSL 1.1.1 appends -addext to host defaults, which can duplicate CA extensions.
 printf '[req]\ndistinguished_name=dn\n[dn]\n' > "$stage/project/ca.cnf"
 if [ -e "$tls_var/ca.crt" ] || [ -L "$tls_var/ca.crt" ] || [ -e "$tls_var/ca.key" ] || [ -L "$tls_var/ca.key" ]; then
@@ -179,15 +285,24 @@ else
     -out "$stage/project/ca.crt" -subj "/CN=$wizard_hostname" -addext "subjectAltName=$san" \
     -addext 'subjectKeyIdentifier=hash' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
 fi
-# Validate retained identity before renewing an expiring or expired local certificate.
-openssl verify -no_check_time -CAfile "$stage/project/ca.crt" -verify_hostname "$wizard_hostname" "$stage/project/ca.crt" >/dev/null
+# Validate retained identity before renewing an expiring, expired, or reconfigured local certificate.
+existing_ca_host=${retained_hostname:-$wizard_hostname}
+verify_ca_host "$existing_ca_host" -no_check_time || exit 1
 [ "$(openssl x509 -in "$stage/project/ca.crt" -pubkey -noout)" = "$(openssl pkey -in "$stage/project/ca.key" -pubout)" ] || exit 1
-if ! openssl x509 -in "$stage/project/ca.crt" -checkend 315360000 -noout >/dev/null; then
+needs_reissue=false
+if ! openssl x509 -in "$stage/project/ca.crt" -checkend 315360000 -noout >/dev/null || ! verify_all_ca_hosts; then
+  needs_reissue=true
+elif [ "${SYNOPKG_PKG_STATUS:-INSTALL}" = UPGRADE ] && [ "${wizard_reconfigure:-false}" = true ]; then
+  if [ "$wizard_hostname" != "$retained_hostname" ] || [ "$additional_hosts" != "$retained_additional_hosts" ]; then
+    needs_reissue=true
+  fi
+fi
+if [ "$needs_reissue" = true ]; then
   openssl req -new -x509 -key "$stage/project/ca.key" -sha256 -config "$stage/project/ca.cnf" -days 36500 -out "$stage/project/ca.crt" \
     -subj "/CN=$wizard_hostname" -addext "subjectAltName=$san" \
     -addext 'subjectKeyIdentifier=hash' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
 fi
-openssl verify -CAfile "$stage/project/ca.crt" -verify_hostname "$wizard_hostname" "$stage/project/ca.crt" >/dev/null
+verify_all_ca_hosts || exit 1
 rm "$stage/project/ca.cnf"
 chmod 644 "$stage/project/ca.crt"
 chmod 600 "$stage/project/ca.key"

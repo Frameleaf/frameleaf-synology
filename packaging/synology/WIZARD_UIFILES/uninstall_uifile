@@ -1,0 +1,18 @@
+[
+  {
+    "step_title": "Uninstall Frameleaf Manager",
+    "items": [
+      {
+        "type": "multiselect",
+        "desc": "Uninstalling Frameleaf Manager stops the package and removes its DSM integration. Original photo libraries, databases, and encrypted backups on /volumeN are never deleted.",
+        "subitems": [
+          {
+            "key": "wizard_remove_appdata",
+            "desc": "Also remove Frameleaf Manager package configuration and local TLS certificate (your photos, databases, and backups remain untouched)",
+            "defaultValue": false
+          }
+        ]
+      }
+    ]
+  }
+]
