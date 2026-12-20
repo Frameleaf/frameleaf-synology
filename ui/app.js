@@ -102,9 +102,10 @@ const textarea = (label, name, value = '', extra = '', rows = 12) =>
 const processors = { cuda: 'NVIDIA GPU', rocm: 'AMD GPU', openvino: 'Intel GPU' };
 const hasGpu = acceleration => Object.hasOwn(processors, acceleration ?? '');
 const processor = acceleration => hasGpu(acceleration) ? processors[acceleration] : 'CPU processing';
+const SYNOLOGY_SB_EXCLUSIONS = ['@eaDir/', '#recycle/', '#snapshot/', '@SynoResource', '@SynoEAStream'];
 const DEFAULT_SB_SETTINGS = {
   folders: [],
-  exclusions: ['*.tmp', 'cache/', 'Cache/', '.Trash-*/', 'node_modules/'],
+  exclusions: ['*.tmp', 'cache/', 'Cache/', '.Trash-*/', 'node_modules/', ...SYNOLOGY_SB_EXCLUSIONS],
   schedule: { time: '02:00', stop: null },
   limitMbps: null,
   retention: { keepLast: 7, keepDays: 30, keepMonthly: 12 },
@@ -238,6 +239,85 @@ async function boot() {
 function defaultBrowseStart() {
   const d = state.dashboard;
   return d?.installation?.mounts?.[0]?.source || d?.storageRoots?.[0] || '/volume1';
+}
+function currentLibraryPort(d = state.dashboard) {
+  const install = d?.installation;
+  if (install) {
+    const currentInst = (d?.installations || []).find(i => i?.current);
+    return install.appPort || install.port || currentInst?.appPort || d?.suggestedPort || 2283;
+  }
+  return d?.suggestedPort || 2283;
+}
+function synologyReverseProxySummary(port) {
+  return [
+    'Synology DSM Reverse Proxy settings for Frameleaf Photo Library',
+    'DSM location: Control Panel → Login Portal → Advanced → Reverse Proxy → Create',
+    'Source: Protocol HTTPS, Hostname photos.yourdomain.com (or yourname.synology.me), Port 443',
+    `Destination: Protocol HTTP, Hostname localhost, Port ${port}`,
+    'Custom Header: Create → WebSocket (Upgrade: $http_upgrade, Connection: $connection_upgrade)',
+    'Certificate: Control Panel → Security → Certificate → Settings → assign Synology Let\'s Encrypt certificate',
+    'Large uploads: DSM Reverse Proxy allows large video uploads without extra Nginx tuning (for external proxies, set client_max_body_size 0).',
+  ].join('\n');
+}
+async function discoverSynologyPhotos(roots = []) {
+  const candidates = [
+    ...(Array.isArray(roots) ? roots : []),
+    ...((state.drives?.drives || []).map(dr => dr?.base || dr?.path).filter(Boolean)),
+    '/volume1',
+    '/volume2',
+  ];
+  const volumes = [];
+  const seen = new Set();
+  for (const item of candidates) {
+    const match = /^(\/volume\d+)(?:\/|$)/.exec(String(item || '').trim());
+    if (match && !seen.has(match[1])) {
+      seen.add(match[1]);
+      volumes.push(match[1]);
+    }
+  }
+  const shared = [];
+  const personal = [];
+  const homesRoots = [];
+  await Promise.all(volumes.map(async vol => {
+    const listing = await api('folders', { path: vol }).catch(() => null);
+    const folders = Array.isArray(listing?.folders) ? listing.folders : [];
+    const photoEntry = folders.find(f => f?.name === 'photo');
+    if (photoEntry) {
+      shared.push({ path: photoEntry.path || `${vol}/photo`, volume: vol, kind: 'shared', label: 'Shared Space' });
+    }
+    const homesEntry = folders.find(f => f?.name === 'homes');
+    if (homesEntry) {
+      const homesPath = homesEntry.path || `${vol}/homes`;
+      homesRoots.push(homesPath);
+      const homesListing = await api('folders', { path: homesPath }).catch(() => null);
+      const userFolders = (Array.isArray(homesListing?.folders) ? homesListing.folders : [])
+        .filter(f => f?.name && !f.name.startsWith('@') && !f.name.startsWith('#'));
+      for (const userFolder of userFolders.slice(0, 6)) {
+        personal.push({
+          path: `${userFolder.path || `${homesPath}/${userFolder.name}`}/Photos`,
+          user: userFolder.name,
+          volume: vol,
+          kind: 'personal',
+          label: `${userFolder.name} Personal Space`,
+        });
+      }
+    }
+  }));
+  return { shared, personal, homesRoots };
+}
+function synologyPhotosBlock(detected, mode = 'setup') {
+  const paths = [...(detected?.shared || []), ...(detected?.personal || [])];
+  if (!paths.length && !(detected?.homesRoots || []).length) return '';
+  const buttons = paths.map(item =>
+    `<button type="button" class="btn" data-pick-synology-photo="${esc(item.path)}" data-synology-photo-mode="${esc(mode)}">${esc(item.path)} (${esc(item.label)})</button>`,
+  ).join('');
+  const homesNote = (detected?.homesRoots || []).length && !(detected?.personal || []).length
+    ? ` Personal Spaces are typically under ${detected.homesRoots.map(h => `${h}/<user>/Photos`).join(', ')}.`
+    : '';
+  const guidance = mode === 'external'
+    ? `Select a detected folder to pre-fill the host path below. Mount read-only to keep Synology Photos untouched — Frameleaf automatically ignores @eaDir sidecar thumbnails.${homesNote}`
+    : `Frameleaf ignores @eaDir sidecars automatically. Using a Synology Photos folder as your primary library requires read/write Synology ACL access if moving files; for read-only access without modifying Synology Photos, use External folders instead.${homesNote}`;
+  return `<div class="notice"><div class="grow"><strong>Synology Photos detected</strong><p>${esc(guidance)}</p>${buttons ? `<div class="actions small-top">${buttons}</div>` : ''}</div></div>`;
 }
 function renderFolderListingHtml(listing, mode, targetKey) {
   const canSelect = listing.path && listing.path !== '/';
@@ -745,13 +825,17 @@ async function render() {
         + (regen ? notice(regen.label, regen.detail, regen.attention) : '')
         + panel('Your details', `<form data-form="profile">${field('First name', 'firstName', d.profile?.firstName, 'text', 'required maxlength="80"')}${field('Last name', 'lastName', d.profile?.lastName, 'text', 'maxlength="80"')}${field('Email', 'email', d.profile?.email, 'email', 'required')}${select('Frameleaf account', 'account', [['local', 'Keep these details locally'], ['existing', 'I have a Frameleaf account'], ['create', 'Create a Frameleaf account']], d.profile?.account || 'local')}<button class="btn primary" type="submit">Save details</button></form>`);
     } else {
-      const releases = await api('releases');
+      const [releases, synologyPhotos] = await Promise.all([
+        api('releases'),
+        discoverSynologyPhotos(d.storageRoots || []),
+      ]);
       body = existingServerPanel()
         + awaitingPhotoAppPanel()
         + panel(
           'Set up your library',
           `<div class="actions">${button('Create a new library', 'setup:install', true)}${state.existingServers.length ? button('Add existing Frameleaf server', 'setup:adopt') : ''}${button('Import an Immich library', 'setup:import')}${button('Import from another photo app', 'photo-apps')}${button('Restore a database backup', 'page:Database backups')}${button('Import settings', 'source-list')}</div><p class="small muted space-top">Before importing from Immich or Noodle Gallery, you can review or adjust the server settings Manager copies. Other self-hosted photo apps (PhotoPrism, Photoview, PiGallery2, Lychee, Nextcloud, Piwigo, LibrePhotos, and Ente Photos exports) are supported in Beta.</p>`,
         )
+        + synologyPhotosBlock(synologyPhotos, 'setup')
         + notice('Available releases', releases.length ? releases.map(r => r.tag).join(', ') : 'No authenticated application releases are currently offered. Setup requires an eligible release.');
     }
   }
@@ -829,8 +913,20 @@ async function render() {
   }
 
   if (state.page === 'Settings') {
+    const libraryPort = currentLibraryPort(d);
+    const reverseProxyHtml = `<p class="small muted">Configure HTTPS access in DSM under <strong>Control Panel → Login Portal → Advanced → Reverse Proxy</strong>:</p>`
+      + `<dl class="kv small-top">`
+      + `<dt>Library port</dt><dd class="mono">${esc(libraryPort)}</dd>`
+      + `<dt>Source</dt><dd>HTTPS · <code>photos.yourdomain.com</code> (or <code>yourname.synology.me</code>) · Port <code>443</code></dd>`
+      + `<dt>Destination</dt><dd>HTTP · <code>localhost</code> · Port <code>${esc(libraryPort)}</code></dd>`
+      + `<dt>Custom Header</dt><dd>Click <strong>Create → WebSocket</strong> (<code>Upgrade: $http_upgrade</code>, <code>Connection: $connection_upgrade</code>)</dd>`
+      + `<dt>Certificate</dt><dd>Assign your Synology Let’s Encrypt certificate under <strong>Control Panel → Security → Certificate → Settings</strong></dd>`
+      + `</dl>`
+      + `<p class="small muted small-top">DSM Reverse Proxy allows large video uploads without extra Nginx tuning. If you place an external reverse proxy in front of Frameleaf, set <code>client_max_body_size 0</code>.</p>`
+      + `<div class="actions space-top">${button('Copy Reverse Proxy settings', 'copy-synology-proxy')}</div>`;
     body = panel('Manager administrator', `<p>${esc(d.administrator?.name)}</p><div class="actions space-top">${button('Change administrator', 'administrator')}${button('Sign out', 'logout')}</div>`)
       + panel('Access', `<dl class="kv"><dt>Manager HTTPS</dt><dd>${esc(d.managerOrigin)}</dd><dt>Host</dt><dd>${esc(d.host?.name)}</dd><dt>Database backups</dt><dd>${esc(d.backupRoot)}</dd></dl>`)
+      + panel('Synology Reverse Proxy & HTTPS', reverseProxyHtml)
       + panel('Recovery', `${button('Export protected configuration', 'download:export')}`);
   }
 
@@ -845,7 +941,7 @@ async function render() {
 // ---------------------------------------------------------------------------
 // Library Setup & Photo App Import Dialogs
 // ---------------------------------------------------------------------------
-async function setup(kind, preselectedId = '') {
+async function setup(kind, preselectedId = '', preselectedMediaPath = '') {
   const releases = await api('releases');
   if (!releases.length) throw new Error('No eligible application release is available');
   const d = state.dashboard;
@@ -866,8 +962,13 @@ async function setup(kind, preselectedId = '') {
     return;
   }
   const mediaChoices = (d.storageRoots || []).map(path => [path, path]);
+  if (preselectedMediaPath && !mediaChoices.some(([p]) => p === preselectedMediaPath)) {
+    mediaChoices.push([preselectedMediaPath, preselectedMediaPath]);
+  }
+  let synologyPhotos = null;
   if (kind === 'install') {
     state.drives = await api('drives').catch(() => null);
+    synologyPhotos = await discoverSynologyPhotos(d.storageRoots || []);
   }
   const dbSuggestion = state.drives?.database?.status === 'found' ? ` Suggested fast drive: ${state.drives.database.drive.path}.` : '';
   const thumbsSuggestion = state.drives?.thumbs?.status === 'found' ? ` Suggested fast drive: ${state.drives.thumbs.drive.path}.` : '';
@@ -894,9 +995,10 @@ async function setup(kind, preselectedId = '') {
         return notice(`${s.product} preview (${s.project || s.id.slice(0, 12)})`, `Comes across: ${c.spaces ?? 0} spaces, ${c.members ?? 0} members, ${c.spacePhotos ?? 0} space photos, ${c.people ?? 0} people, ${c.favourites ?? 0} favourites, and ${c.pets ?? 0} pets.${spaceList ? ` Spaces: ${spaceList}.` : ''}${skipped}`);
       }).join('')
     : '';
+  const synologyPhotosHtml = kind === 'install' ? synologyPhotosBlock(synologyPhotos, 'install') : '';
   dialog(
     kind === 'import' ? 'Import an Immich library' : 'Create a new library',
-    `<form data-form="review" data-kind="${kind}">${field('Library name', 'name', 'My library', 'text', 'required maxlength="120"')}${select('Release', 'tag', releases.map(r => [r.tag, r.tag]))}${kind === 'import' ? select('Source installation', 'sourceId', discovered.sources.map(s => [s.id, `${s.product || 'Immich'} · ${s.project || s.id.slice(0, 12)} · ${s.version}`])) : select('Media folder', 'mediaPath', mediaChoices)}${pathField('Database parent folder', 'databaseRoot', d.databaseStorage?.suggestedPath, 'required', dbSuggestion ? dbSuggestion.trim() : '')}${kind === 'install' ? pathField('Thumbnails folder (optional)', 'thumbnailsPath', '', 'placeholder="Leave blank to keep thumbnails with photos"', `Put thumbnails on a faster SSD volume if available.${thumbsSuggestion} If this drive fails, Frameleaf can make new thumbnails from your photos, but not developed versions, restorations and creator pictures kept with them.`) : ''}${field('Library web port', 'port', String(d.suggestedPort ?? 2283), 'number', 'required min="1024" max="65535"')}${select('Machine learning', 'ml', [['true', 'Enabled'], ['false', 'Disabled']], hasGpu(d.host?.acceleration) ? 'true' : 'false')}<p class="small muted">Processing: ${esc(processor(d.host?.acceleration))}</p>${sourceReviewHtml}${galleryPreview}${notice('Preserve original storage', 'Manager creates a fresh PostgreSQL 19 directory. Imported media stays in place. The review checks the source, release, disk paths, backup and service cutover before installation.')}<button class="btn primary" type="submit">Review installation</button></form>`,
+    `<form data-form="review" data-kind="${kind}">${field('Library name', 'name', 'My library', 'text', 'required maxlength="120"')}${select('Release', 'tag', releases.map(r => [r.tag, r.tag]))}${kind === 'import' ? select('Source installation', 'sourceId', discovered.sources.map(s => [s.id, `${s.product || 'Immich'} · ${s.project || s.id.slice(0, 12)} · ${s.version}`])) : select('Media folder', 'mediaPath', mediaChoices, preselectedMediaPath || undefined)}${synologyPhotosHtml}${pathField('Database parent folder', 'databaseRoot', d.databaseStorage?.suggestedPath, 'required', dbSuggestion ? dbSuggestion.trim() : '')}${kind === 'install' ? pathField('Thumbnails folder (optional)', 'thumbnailsPath', '', 'placeholder="Leave blank to keep thumbnails with photos"', `Put thumbnails on a faster SSD volume if available.${thumbsSuggestion} If this drive fails, Frameleaf can make new thumbnails from your photos, but not developed versions, restorations and creator pictures kept with them.`) : ''}${field('Library web port', 'port', String(d.suggestedPort ?? 2283), 'number', 'required min="1024" max="65535"')}${select('Machine learning', 'ml', [['true', 'Enabled'], ['false', 'Disabled']], hasGpu(d.host?.acceleration) ? 'true' : 'false')}<p class="small muted">Processing: ${esc(processor(d.host?.acceleration))}</p>${sourceReviewHtml}${galleryPreview}${notice('Preserve original storage', 'Manager creates a fresh PostgreSQL 19 directory. Imported media stays in place. The review checks the source, release, disk paths, backup and service cutover before installation.')}<button class="btn primary" type="submit">Review installation</button></form>`,
   );
 }
 
@@ -988,7 +1090,7 @@ function openSbSettingsDialog() {
   const cfg = currentSbSettings(state.serverBackup);
   dialog(
     'Server Backup settings',
-    `<form data-form="sb-settings"><div class="split">${field('Daily start time (24h HH:MM)', 'time', cfg.schedule.time, 'time', 'required')}${field('Optional stop window (HH:MM)', 'stop', cfg.schedule.stop || '', 'time', '', 'Leave blank to let scheduled backups run to completion.')}</div><div class="split">${field('Upload speed limit (Mbps)', 'limitMbps', cfg.limitMbps ?? '', 'number', 'min="0.5" max="10000" step="0.5" placeholder="Unlimited"')}${field('Keep latest snapshots', 'keepLast', cfg.retention.keepLast, 'number', 'required min="1" max="100"')}</div><div class="split">${field('Keep daily snapshots (days)', 'keepDays', cfg.retention.keepDays, 'number', 'required min="0" max="3650"')}${field('Keep monthly snapshots (months)', 'keepMonthly', cfg.retention.keepMonthly, 'number', 'required min="0" max="120"')}</div>${textarea('Exclusions (one pattern per line)', 'exclusions', cfg.exclusions.join('\n'), 'placeholder="*.tmp\ncache/"', 6)}<div class="actions space-top"><button class="btn primary" type="submit">Save settings</button></div></form>`,
+    `<form data-form="sb-settings"><div class="split">${field('Daily start time (24h HH:MM)', 'time', cfg.schedule.time, 'time', 'required')}${field('Optional stop window (HH:MM)', 'stop', cfg.schedule.stop || '', 'time', '', 'Leave blank to let scheduled backups run to completion.')}</div><div class="split">${field('Upload speed limit (Mbps)', 'limitMbps', cfg.limitMbps ?? '', 'number', 'min="0.5" max="10000" step="0.5" placeholder="Unlimited"')}${field('Keep latest snapshots', 'keepLast', cfg.retention.keepLast, 'number', 'required min="1" max="100"')}</div><div class="split">${field('Keep daily snapshots (days)', 'keepDays', cfg.retention.keepDays, 'number', 'required min="0" max="3650"')}${field('Keep monthly snapshots (months)', 'keepMonthly', cfg.retention.keepMonthly, 'number', 'required min="0" max="120"')}</div>${textarea('Exclusions (one pattern per line)', 'exclusions', cfg.exclusions.join('\n'), 'placeholder="*.tmp\ncache/"', 6)}<div class="actions">${button('Add Synology defaults', 'sb-add-synology-exclusions')}<span class="small muted">Skips Synology @eaDir/, #recycle/, #snapshot/, and metadata streams.</span></div><div class="actions space-top"><button class="btn primary" type="submit">Save settings</button></div></form>`,
     true,
   );
 }
@@ -1043,7 +1145,10 @@ async function openTakeoverDialog() {
 // External Folders Manager
 // ---------------------------------------------------------------------------
 async function openExternalFoldersDialog() {
-  const { services } = await api('container-settings');
+  const [{ services }, synologyPhotos] = await Promise.all([
+    api('container-settings'),
+    discoverSynologyPhotos(state.dashboard?.storageRoots || []),
+  ]);
   const mounts = (services?.['frameleaf-server']?.mounts || []);
   const rows = mounts.map((m, idx) => [
     `<span class="mono">${esc(m.source)}</span>`,
@@ -1053,7 +1158,7 @@ async function openExternalFoldersDialog() {
   ]);
   dialog(
     'External photo folders',
-    `<p class="small muted">Mount additional shared folders from your Synology NAS into <code>frameleaf-server</code> (usually read-only under <code>/external/…</code>). Saving restarts the library services with the updated mounts.</p><div class="space-top">${rows.length ? table(['Host folder', 'Container path', 'Access', 'Action'], rows) : '<p class="muted">No external folders configured.</p>'}</div><form class="space-top" data-form="ext-folder-add"><h3>Add external folder</h3>${pathField('Host folder on NAS', 'source', defaultBrowseStart(), 'required placeholder="/volume1/family-archive"')}${field('Mount path inside server', 'target', '/external/photos', 'text', 'required placeholder="/external/archive"')}<label class="inline-check"><input type="checkbox" name="readOnly" checked>Mount read-only (recommended)</label><button class="btn primary" type="submit">Add & apply</button></form>`,
+    `<p class="small muted">Mount additional shared folders from your Synology NAS into <code>frameleaf-server</code> (usually read-only under <code>/external/…</code>). Saving restarts the library services with the updated mounts.</p><div class="space-top">${rows.length ? table(['Host folder', 'Container path', 'Access', 'Action'], rows) : '<p class="muted">No external folders configured.</p>'}</div>${synologyPhotosBlock(synologyPhotos, 'external')}<form class="space-top" data-form="ext-folder-add"><h3>Add external folder</h3>${pathField('Host folder on NAS', 'source', defaultBrowseStart(), 'required placeholder="/volume1/family-archive"')}${field('Mount path inside server', 'target', '/external/photos', 'text', 'required placeholder="/external/archive"')}<label class="inline-check"><input type="checkbox" name="readOnly" checked>Mount read-only (recommended)</label><button class="btn primary" type="submit">Add & apply</button></form>`,
     true,
   );
   state.requestKey = crypto.randomUUID();
@@ -1344,7 +1449,27 @@ async function action(value) {
   if (value.startsWith('run-control:')) { await api('control', { action: value.slice(12), key: state.requestKey }); $('#dialog').close(); await refresh(); return; }
   if (value === 'diagnostics') {
     const { checks } = await api('diagnostics', {});
-    dialog('Connection checks', table(['Check', 'Status', 'Detail'], (checks || []).map(c => [esc(c.name), c.ok === true ? badge('OK', 'ok') : c.ok === false ? badge('Problem', 'err') : badge('Note', 'muted'), esc(c.detail)])), true); return;
+    const managerTable = table(
+      ['Check', 'Status', 'Detail'],
+      (checks || []).map(c => [esc(c.name), c.ok === true ? badge('OK', 'ok') : c.ok === false ? badge('Problem', 'err') : badge('Note', 'muted'), esc(c.detail)]),
+    );
+    const httpsOk = location.protocol === 'https:';
+    const libraryPort = currentLibraryPort();
+    const configuredExclusions = Array.isArray(state.serverBackup?.settings?.exclusions)
+      ? state.serverBackup.settings.exclusions
+      : DEFAULT_SB_SETTINGS.exclusions;
+    const missingExclusions = ['@eaDir/', '#recycle/', '#snapshot/'].filter(item => !configuredExclusions.includes(item));
+    const synoRows = [
+      ['DSM HTTPS origin', httpsOk ? badge('OK', 'ok') : badge('Attention', 'warn'), esc(httpsOk ? location.origin : `Open DSM over HTTPS (currently ${location.origin})`)],
+      ['Library port & DSM Firewall', badge('Note', 'muted'), esc(`Library port ${libraryPort} — allow Frameleaf Photo Library in Control Panel → Security → Firewall.`)],
+      [
+        'Server Backup Synology exclusions',
+        missingExclusions.length ? badge('Attention', 'warn') : badge('OK', 'ok'),
+        esc(missingExclusions.length ? `Missing: ${missingExclusions.join(', ')} — use "Add Synology defaults" in Server backup settings` : '@eaDir/, #recycle/, #snapshot/ excluded'),
+      ],
+      ['Reverse proxy & WebSockets', badge('Note', 'muted'), esc('For HTTPS external access, configure Control Panel → Login Portal → Advanced → Reverse Proxy with Create → WebSocket headers.')],
+    ];
+    dialog('Connection checks', `${managerTable}<h3 class="space-top">Synology environment</h3><div class="small-top">${table(['Check', 'Status', 'Detail'], synoRows)}</div>`, true); return;
   }
   if (value === 'diagnostics-report') {
     const blob = await api('diagnostics-report', {}, true);
@@ -1523,6 +1648,23 @@ async function action(value) {
     toast('Folder removed from Server Backup.'); await render(); return;
   }
   if (value === 'sb-settings-open') { openSbSettingsDialog(); return; }
+  if (value === 'sb-add-synology-exclusions') {
+    const area = $('#dialog textarea[name="exclusions"]');
+    if (!area) return;
+    const lines = area.value.split('\n').map(s => s.trim()).filter(Boolean);
+    const existing = new Set(lines);
+    const missing = SYNOLOGY_SB_EXCLUSIONS.filter(item => !existing.has(item));
+    if (!missing.length) { toast('Synology exclusions already included'); return; }
+    area.value = [...lines, ...missing].join('\n');
+    toast('Added Synology exclusions'); return;
+  }
+  if (value === 'copy-synology-proxy') {
+    const text = synologyReverseProxySummary(currentLibraryPort());
+    if (navigator.clipboard?.writeText) {
+      try { await navigator.clipboard.writeText(text); toast('Reverse Proxy settings copied to clipboard.'); return; } catch {}
+    }
+    toast('Clipboard unavailable — copy the Reverse Proxy settings from the panel.'); return;
+  }
   if (value === 'sb-turn-on') {
     const cfg = currentSbSettings(state.serverBackup);
     if (!cfg.folders.length) throw new Error('Add at least one folder before turning on Server Backup');
@@ -1759,6 +1901,36 @@ async function run(work, control) {
 document.addEventListener('click', event => {
   const copyBtn = event.target.closest('[data-copy-text]');
   if (copyBtn) { void run(() => copyText(copyBtn.dataset.copyText), copyBtn); return; }
+  const synoPhotoBtn = event.target.closest('[data-pick-synology-photo]');
+  if (synoPhotoBtn) {
+    const chosen = synoPhotoBtn.dataset.pickSynologyPhoto;
+    const mode = synoPhotoBtn.dataset.synologyPhotoMode;
+    if (mode === 'external') {
+      const sourceInput = $('#dialog input[name="source"]');
+      const targetInput = $('#dialog input[name="target"]');
+      if (sourceInput) sourceInput.value = chosen;
+      if (targetInput && (!targetInput.value || targetInput.value === '/external/photos')) {
+        const suffix = chosen.endsWith('/photo') ? 'synology-photos' : chosen.split('/').filter(Boolean).slice(-2).join('-').toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+        targetInput.value = `/external/${suffix || 'synology-photos'}`;
+      }
+      toast(`Pre-filled ${chosen}`);
+      return;
+    }
+    const mediaSelect = $('#dialog select[name="mediaPath"]');
+    if (mediaSelect) {
+      if (![...mediaSelect.options].some(opt => opt.value === chosen)) {
+        const opt = document.createElement('option');
+        opt.value = chosen;
+        opt.textContent = chosen;
+        mediaSelect.appendChild(opt);
+      }
+      mediaSelect.value = chosen;
+      toast(`Selected ${chosen}`);
+      return;
+    }
+    void run(() => setup('install', '', chosen), synoPhotoBtn);
+    return;
+  }
   const dlKeyBtn = event.target.closest('[data-download-key]');
   if (dlKeyBtn) { downloadText(`${dlKeyBtn.dataset.downloadKey}\n`, 'frameleaf-server-backup-recovery-key.txt'); toast('Recovery key downloaded.'); return; }
   const browseBtn = event.target.closest('[data-browse-for]');
