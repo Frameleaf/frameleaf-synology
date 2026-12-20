@@ -87,11 +87,31 @@ jobs:
           node --test test/sdk-build.test.cjs
       - name: Authenticate Manager and assemble the production SPK
         run: node packaging/build-spk.cjs "$RUNNER_TEMP/package/manager-manifest.json" "$DSM_SDK_UI" "$RUNNER_TEMP/package" "$PACKAGE_VERSION"
+      - name: Generate repository catalog entry metadata
+        run: |
+          node -e '
+            const crypto = require("node:crypto");
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const version = process.env.PACKAGE_VERSION;
+            const filename = `FrameleafManager-noarch-${version}.spk`;
+            const dir = path.join(process.env.RUNNER_TEMP, "package");
+            const bytes = fs.readFileSync(path.join(dir, filename));
+            const entry = {
+              version,
+              filename,
+              size: bytes.length,
+              sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
+              md5: crypto.createHash("md5").update(bytes).digest("hex"),
+              changelog: `Frameleaf Manager for Synology ${version} (${process.env.MANAGER_TAG}).`,
+            };
+            fs.writeFileSync(path.join(dir, "repository-entry.json"), JSON.stringify(entry, null, 2) + "\n");
+          '
       - name: Retain SDK output and transport checksums
         run: |
           cp -R "$DSM_SDK_UI" "$RUNNER_TEMP/package/sdk"
           cd "$RUNNER_TEMP/package"
-          sha256sum ./*.spk manager-manifest.json sdk/* > SHA256SUMS
+          sha256sum ./*.spk manager-manifest.json repository-entry.json sdk/* > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: private-native-dsm-package
@@ -127,6 +147,6 @@ jobs:
           sha256sum -c SHA256SUMS
           test "$(cat sdk/source-commit)" = "$SOURCE_SHA"
           printf 'Frameleaf Manager for Synology %s.\n\nInstall via DSM Package Center -> Manual Install. Original photo folders and databases are preserved.\n\n- Installation guide: https://frameleaf.app/docs/nas/synology/\n- Help & support: https://frameleaf.app/help/\n' "$PACKAGE_VERSION" > release-notes.md
-          sha256sum ./*.spk manager-manifest.json > SHA256SUMS
-          gh release create "synology-v$PACKAGE_VERSION" ./*.spk SHA256SUMS manager-manifest.json \
+          sha256sum ./*.spk manager-manifest.json repository-entry.json > SHA256SUMS
+          gh release create "synology-v$PACKAGE_VERSION" ./*.spk SHA256SUMS manager-manifest.json repository-entry.json \
             --repo Frameleaf/frameleaf-synology --target "$SOURCE_SHA" --title "Frameleaf for Synology $PACKAGE_VERSION" --notes-file release-notes.md --latest
