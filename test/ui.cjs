@@ -11,6 +11,7 @@ let blockReview = false;
 let ops = [];
 let installation = { name: 'Home library', ml: true, release: 'frameleaf-v3.1.0-1', databasePath: '/volume1/docker/databases/new', databaseRoot: '/volume1/docker/databases', mounts: [{ source: '/volume1/photos', target: '/data', readOnly: false }] };
 let retainedDbs = [{ path: '/volume1/docker/databases/old-pg', present: true }];
+let retainedMedia = [{ source: '/volume1/old-photos', destination: '/volume1/photos' }];
 let dbBackups = [{ id: 'b'.repeat(64), time: '2026-10-07T12:00:00Z' }, { id: 'e'.repeat(64), time: '2026-10-06T12:00:00Z' }];
 const protectedBackups = ['b'.repeat(64)];
 let sb = {
@@ -21,6 +22,7 @@ let sb = {
   folders: [{ kind: 'manager', role: 'recovery', path: '/volume1/backups/frameleaf-database', files: 4, bytes: 1024 * 500 }],
   running: null,
   last: null,
+  check: null,
   next: null,
   runs: [],
   snapshots: [{ key: 's/202612100200-0123456789abcdef', time: '2026-12-10T02:00:00Z' }],
@@ -38,7 +40,7 @@ const server = http.createServer(async (request, response) => {
   if (!request.url.startsWith('/frameleaf-manager/')) { response.writeHead(404); response.end(); return; }
   request.url = request.url.slice('/frameleaf-manager'.length);
   if (!request.url.startsWith('/manager-api/')) {
-    const names = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css'], ['/assets/frameleaf-logo-light.svg', 'assets/frameleaf-logo-light.svg']]);
+    const names = new Map([['/', 'index.html'], ['/manager-helpers.js', 'manager-helpers.js'], ['/app.js', 'app.js'], ['/style.css', 'style.css'], ['/assets/frameleaf-logo-light.svg', 'assets/frameleaf-logo-light.svg']]);
     const name = names.get(request.url);
     if (!name) { response.writeHead(404); response.end(); return; }
     response.setHeader('Content-Type', name.endsWith('.js') ? 'text/javascript' : name.endsWith('.css') ? 'text/css' : name.endsWith('.svg') ? 'image/svg+xml' : 'text/html');
@@ -53,7 +55,10 @@ const server = http.createServer(async (request, response) => {
   if (endpoint === 'login') { signedIn = true; reply({ csrf: 'fixture-csrf' }); return; }
   if (!signedIn) { reply({ code: 'sign_in_required' }, 401); return; }
   if (request.method === 'POST' && request.headers['x-csrf-token'] !== 'fixture-csrf') { reply({ code: 'invalid_csrf' }, 403); return; }
-  if (endpoint === 'dashboard') { reply({ csrf: 'fixture-csrf', installation, autoUpdate, rollback: installation ? { available: true, previous: 'frameleaf-v3.0.0-1', until: '2026-12-20T00:00:00Z' } : null, otherWriters: installation ? ['syncthing-writer'] : [], administrator: { name: 'Owner <script>window.leak=true</script>' }, managerOrigin: base, backupRoot: '/volume1/backups', host: { name: 'diskstation', available: true, acceleration: 'openvino' }, installations: [{ name: 'Home library', current: true, running: true, appPort: 2283, managerUrl: null }, { name: 'Family <b>archive</b>', current: false, running: false, appPort: 2290, managerUrl: null }], suggestedPort: 2291, appUrl: base.replace(/:\d+$/, ':2283'), services: [{ id: 'a'.repeat(64), service: 'server', running, health: 'unknown' }], operations: ops, storageRoots: ['/volume1/photos'], databaseStorage: { suggestedPath: '/volume1/docker/databases' }, summary: { assets: 42, users: 1, albums: 2 } }); return; }
+  if (endpoint === 'dashboard') { reply({ csrf: 'fixture-csrf', installation, autoUpdate, rollback: installation ? { from: 'frameleaf-v3.1.0-1', to: 'frameleaf-v3.0.0-1', updatedAt: Date.now() - 3600_000, until: Date.now() + 86400_000, check: { state: 'attention', findings: [{ kind: 'missing_assets', count: 12 }] } } : null, otherWriters: installation ? ['syncthing-writer'] : [], retainedMedia: installation ? retainedMedia : [], administrator: { name: 'Owner <script>window.leak=true</script>' }, managerOrigin: base, backupRoot: '/volume1/backups', host: { name: 'diskstation', available: true, acceleration: 'openvino', processors: 4, memory: 8 * 1024 ** 3 }, installations: [{ name: 'Home library', current: true, running: true, appPort: 2283, managerUrl: null }, { name: 'Family <b>archive</b>', current: false, running: false, appPort: 2290, managerUrl: null }], suggestedPort: 2291, appUrl: base.replace(/:\d+$/, ':2283'), services: [{ id: 'a'.repeat(64), service: 'server', running, health: 'unknown' }], operations: ops, storageRoots: ['/volume1/photos'], databaseStorage: { suggestedPath: '/volume1/docker/databases' }, summary: { assets: 42, users: 1, albums: 2 } }); return; }
+  if (endpoint === 'drives') { reply({ drives: [{ path: '/volume2', name: 'nvme0', label: 'NVMe SSD', kind: 'nvme', speed: 'fast', freeBytes: 500 * 1024 ** 3, base: '/volume2' }], database: { status: 'found', drive: { path: '/volume2', label: 'NVMe SSD' } }, thumbs: { status: 'found', drive: { path: '/volume2', label: 'NVMe SSD' } } }); return; }
+  if (endpoint === 'source-review') { reply({ source: { id: input.sourceId }, backup: { action: 'create' } }); return; }
+  if (endpoint === 'recover') { ops = ops.map(o => o.id === input.id ? { ...o, state: 'complete', error: 'media_move_cancelled_original_retained' } : o); reply({ sourceStopped: true }); return; }
   if (endpoint === 'storage') { reply([{ path: '/volume1/photos', uses: ['media'], totalBytes: 1024 ** 4, availableBytes: 1024 ** 3, lowOnSpace: false, measurable: true }]); return; }
   if (endpoint === 'storage-usage') { reply({ media: { path: '/volume1/photos', bytes: 2 * 1024 ** 3 }, database: { path: '/volume1/docker/databases', bytes: 256 * 1024 ** 2 }, thumbnails: { path: '/volume1/photos/thumbs', own: false, missing: false, bytes: 128 * 1024 ** 2, files: 400 }, drives: [], suggestions: { database: null, thumbs: { status: 'found', drive: { path: '/volume2' } } } }); return; }
   if (endpoint === 'retained-databases') { reply(retainedDbs); return; }
@@ -67,16 +72,16 @@ const server = http.createServer(async (request, response) => {
   if (endpoint === 'create-folder') { const created = `${input.path}/${input.name}`; reply({ path: created, parent: input.path, folders: [], truncated: false }); return; }
   if (endpoint === 'review-move') { reply({ id: 'move-lib-review', mounts: [{ source: input.root }] }); return; }
   if (endpoint === 'move-library') { reply({ id: 'move-lib-op' }); return; }
-  if (endpoint === 'review-thumbnail-move') { reply({ id: 'move-thumbs-review', mounts: [{ source: input.root }] }); return; }
+  if (endpoint === 'review-thumbnail-move') { reply({ id: 'move-thumbs-review', root: input.root, exact: !!input.exact, fresh: !!input.fresh, files: input.fresh ? 3 : 400, bytes: input.fresh ? 512 * 1024 : 128 * 1024 ** 2, ...(input.fresh ? { assets: 42 } : {}), networkShare: false }); return; }
   if (endpoint === 'move-thumbnails') { reply({ id: 'move-thumbs-op' }); return; }
   if (endpoint === 'review-database-move') { reply({ id: 'move-db-review', databaseStorage: { root: input.databaseRoot } }); return; }
   if (endpoint === 'move-database') { reply({ id: 'move-db-op' }); return; }
-  if (endpoint === 'releases') { reply([{ tag: 'frameleaf-v3.1.0-1' }, { tag: 'frameleaf-v3.1.0-2' }]); return; }
+  if (endpoint === 'releases') { reply([{ tag: 'frameleaf-v3.1.0-1', publishedAt: '2026-12-18T00:00:00Z', notes: 'Faster thumbnails and backup checks.' }, { tag: 'frameleaf-v3.1.0-2', publishedAt: '2026-12-20T00:00:00Z' }]); return; }
   if (endpoint === 'control') { running = input.action !== 'stop'; reply({ id: 'fixture-operation' }); return; }
   if (endpoint === 'logs') { reply({ logs: 'sanitized log <script>window.leak=true</script>' }); return; }
   if (endpoint === 'diagnostics') { reply({ checks: [{ name: 'Docker', ok: true, detail: 'Connected' }] }); return; }
   if (endpoint === 'auto-update') { autoUpdate = input.enabled; reply({ enabled: autoUpdate }); return; }
-  if (endpoint === 'review-rollback') { reply({ id: 'rollback-review', release: 'frameleaf-v3.0.0-1', recovery: 'Database only' }); return; }
+  if (endpoint === 'review-rollback') { reply({ id: 'rollback-review', from: 'frameleaf-v3.1.0-1', to: 'frameleaf-v3.0.0-1', updatedAt: Date.now() - 3600_000, since: { uploads: 3, libraryFiles: 0, albums: 1, names: 0 } }); return; }
   if (endpoint === 'rollback') { reply({ id: 'fixture-operation' }); return; }
   if (endpoint === 'backup-status') { reply({ unlocked, protected: protectedBackups }); return; }
   if (endpoint === 'unlock-backups') { unlocked = true; reply({ unlocked }); return; }
@@ -120,6 +125,12 @@ const server = http.createServer(async (request, response) => {
   if (endpoint === 'server-backup-key') { reply({ code: 'FLRK-AAAA-BBBB-CCCC-DDDD' }); return; }
   if (endpoint === 'server-backup-key-copy') { sb.cloud.keyCopyAt = input.passphrase === null ? null : Date.now(); reply(sb); return; }
   if (endpoint === 'server-backup-run') { sb.running = { kind: 'backup', trigger: 'you', startedAt: Date.now(), files: 12, bytes: 50 * 1024 ** 2, totalBytes: 100 * 1024 ** 2, bytesPerSecond: 10 * 1024 ** 2, secondsLeft: 5 }; reply(sb); return; }
+  if (endpoint === 'server-backup-check') {
+    sb.running = { kind: 'verify', trigger: 'you', startedAt: Date.now(), files: 0, bytes: 40, totalBytes: 100, bytesPerSecond: 0, secondsLeft: null };
+    sb.check = { state: 'done', at: Date.now(), outcome: { kind: 'verify', snapshots: 1, missing: 2, damaged: 0, unsafe: 0, lost: 0, newest: false }, error: null, complete: null, found: false };
+    sb.runs = [{ id: 1, kind: 'verify', trigger: 'you', state: 'done', startedAt: Date.now() - 5000, finishedAt: Date.now(), outcome: sb.check.outcome, error: null }];
+    reply(sb); return;
+  }
   if (endpoint === 'server-backup-stop') { sb.running = null; reply(sb); return; }
   if (endpoint === 'server-backup-browse') { reply({ path: input.path, entries: [{ name: 'volume1', type: 'folder', bytes: 0, modified: 0 }, { name: 'notes.txt', type: 'file', bytes: 2048, modified: Date.now() }] }); return; }
   if (endpoint === 'server-backup-contents') { reply({ folders: [{ path: '/volume1/documents', kind: 'folder', files: 10, bytes: 40960, reachable: true }, { path: '/volume9/old-nas', kind: 'folder', files: 5, bytes: 10240, reachable: false }] }); return; }
@@ -151,8 +162,9 @@ let base;
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
     await page.getByText('Intel GPU', { exact: true }).waitFor();
-    await page.getByText('Detected on this server. Machine learning uses it.', { exact: true }).waitFor();
+    await page.getByText(/Detected on this server\. Machine learning uses it\./).waitFor();
     await page.getByText('syncthing-writer', { exact: true }).waitFor();
+    await page.getByText(/12 photos aren’t showing/).waitFor();
     assert.equal(await page.getByRole('link', { name: 'Port 2290', exact: true }).getAttribute('href'), 'http://127.0.0.1:2290');
     assert(await page.getByText('Family <b>archive</b>', { exact: true }).isVisible(), 'Other library names are escaped');
     for (const name of ['Library setup', 'Services', 'Storage', 'Server backup', 'Database backups', 'Updates', 'Activity', 'Settings']) {
@@ -193,6 +205,16 @@ let base;
     await page.getByText('Server backup in progress', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await page.getByText('Stop requested for Server Backup.', { exact: true }).waitFor();
+    // FL-2028: on-demand backup integrity check, verify progress, and damaged check warning
+    await page.getByRole('button', { name: 'Check now', exact: true }).click();
+    await page.getByText('Checking your backups', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.getByText('Some backups may not restore fully', { exact: true }).waitFor();
+    await page.getByText(/2 stored pieces are missing/).first().waitFor();
+    assert.equal(calls.filter(c => c.endpoint === 'server-backup-check').length, 1);
+    await page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
+    await page.getByText('Needs a look', { exact: true }).waitFor();
+    await page.getByRole('navigation').getByRole('button', { name: 'Server backup', exact: true }).click();
     await page.getByRole('button', { name: 'Browse files', exact: true }).click();
     await page.locator('input[name="item"]').nth(1).check();
     await page.getByRole('button', { name: 'Restore selected', exact: true }).click();
@@ -218,15 +240,30 @@ let base;
     await page.getByText('Cloud backup deletion cancelled.', { exact: true }).waitFor();
     assert.equal(calls.filter(c => c.endpoint === 'server-backup-keep').length, 1);
 
-    // Storage management: usage, move thumbnails, move database, retained databases removal, external folders
+    // Storage management: usage, retainedMedia, move thumbnails (Copy + Start fresh), freshRetryable, retained databases removal
     await page.getByRole('navigation').getByRole('button', { name: 'Storage', exact: true }).click();
     await page.getByText('Faster drive available: /volume2', { exact: true }).waitFor();
+    await page.getByText('/volume1/old-photos', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Move thumbnails', exact: true }).click();
     await page.getByRole('button', { name: 'Review thumbnail move', exact: true }).click();
+    await page.getByText(/400 files · 128 MB to copy/).waitFor();
+    // Switch to Start fresh inside the review modal
+    await page.locator('input[name="thumb-move-mode"][value="fresh"]').check();
+    await page.getByText(/3 files · 512 KB to copy · 42 thumbnails to make again/).waitFor();
     await page.locator('#review-confirm').check();
-    await page.getByRole('button', { name: 'Confirm and continue', exact: true }).click();
+    await page.getByRole('button', { name: 'Start fresh', exact: true }).click();
     await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
     assert.equal(calls.filter(c => c.endpoint === 'move-thumbnails').length, 1);
+    assert.equal(calls.filter(c => c.endpoint === 'review-thumbnail-move').at(-1).input.fresh, true);
+    // FL-2152: failed thumbnail copy offers "Start fresh instead…" which recovers and reopens fresh review
+    ops = [{ id: '55555555-5555-4555-8555-555555555555', kind: 'move-thumbnails', state: 'failed', canCancel: true, createdAt: Date.now(), error: 'media_copy_failed', thumbnailMove: { root: '/volume2/thumbs', exact: true, fresh: false, from: '/volume1/photos/thumbs' } }];
+    await page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await page.getByRole('button', { name: 'Start fresh instead…', exact: true }).click();
+    await page.getByText(/42 thumbnails to make again/).waitFor();
+    assert.equal(calls.filter(c => c.endpoint === 'recover').at(-1).input.id, '55555555-5555-4555-8555-555555555555');
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    ops = [];
     await page.getByRole('navigation').getByRole('button', { name: 'Storage', exact: true }).click();
     await page.getByRole('button', { name: 'Remove', exact: true }).click();
     await page.getByRole('button', { name: 'Remove folder', exact: true }).click();
@@ -245,12 +282,18 @@ let base;
     assert.equal(containerServices['frameleaf-server'].mounts.length, 1);
 
     await page.getByRole('navigation').getByRole('button', { name: 'Updates', exact: true }).click();
+    await page.getByText('Something looks different since the update', { exact: true }).waitFor();
+    await page.locator('.release-notes', { hasText: 'Faster thumbnails and backup checks.' }).waitFor();
     await page.getByRole('button', { name: 'Disable automatic updates', exact: true }).click();
     await page.getByText('Automatic updates are disabled.', { exact: true }).waitFor();
     assert.equal(calls.find(c => c.endpoint === 'auto-update').input.enabled, false);
     await page.getByRole('button', { name: 'Review rollback', exact: true }).click();
-    await page.locator('#review-confirm').check();
-    await page.getByRole('button', { name: 'Confirm and continue', exact: true }).click();
+    await page.getByText(/3 photos and videos uploaded since the update/).waitFor();
+    const rollbackConfirmBtn = page.getByRole('button', { name: 'Go back to 3.0.0-1', exact: true });
+    assert.equal(await rollbackConfirmBtn.isDisabled(), true, 'Rollback requires typing "go back"');
+    await page.locator('#rollback-confirm-input').fill('go back');
+    assert.equal(await rollbackConfirmBtn.isDisabled(), false);
+    await rollbackConfirmBtn.click();
     await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
     assert.equal(calls.filter(c => c.endpoint === 'rollback').length, 1);
 
@@ -266,6 +309,15 @@ let base;
     assert.equal(await page.evaluate(() => window.leak), undefined);
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Container settings', exact: true }).click();
+    // Guided container settings: hardware suggestion, catalog search, "On another page" pointer, and Raw JSON toggle
+    await page.getByText('Suggestions for this server', { exact: true }).waitFor();
+    await page.getByText('Add a setting', { exact: true }).click();
+    await page.locator('#cs-search').fill('UPLOAD_LOCATION');
+    await page.getByText('On another page', { exact: true }).waitFor();
+    await page.locator('#cs-search').fill('FRAMELEAF_LOCAL_URL');
+    await page.locator('[data-cs-add-known="FRAMELEAF_LOCAL_URL"]').click();
+    await page.getByText('Address at home', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Raw JSON', exact: true }).click();
     assert.match(await page.getByLabel('Settings (JSON)').inputValue(), /America\/Edmonton/);
     await page.getByLabel('Settings (JSON)').fill('');
     await page.getByRole('button', { name: 'Apply settings', exact: true }).click();
