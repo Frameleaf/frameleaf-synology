@@ -17,7 +17,15 @@ case "${CONTENT_LENGTH:-}" in ''|*[!0-9]*) fail '400 Bad Request' invalid_body ;
 [ "$CONTENT_LENGTH" -le 4096 ] || fail '413 Content Too Large' invalid_body
 package=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd -P)
 origin=$(sed -n 's/^MANAGER_ORIGIN=//p' "$package/project/.env" 2>/dev/null) || fail '503 Service Unavailable' manager_unavailable
-[ -n "$origin" ] && [ "${HTTP_ORIGIN:-}" = "$origin" ] || fail '403 Forbidden' invalid_origin
+allowed_origins=$(sed -n 's/^ALLOWED_ORIGINS=//p' "$package/project/.env" 2>/dev/null) || fail '503 Service Unavailable' manager_unavailable
+[ -n "$origin" ] && [ -n "${HTTP_ORIGIN:-}" ] || fail '403 Forbidden' invalid_origin
+case "$HTTP_ORIGIN" in *,*) fail '403 Forbidden' invalid_origin ;; esac
+if [ "$HTTP_ORIGIN" != "$origin" ]; then
+  case ",$allowed_origins," in
+    *",$HTTP_ORIGIN,"*) ;;
+    *) fail '403 Forbidden' invalid_origin ;;
+  esac
+fi
 username=$(/usr/syno/synoman/webman/modules/authenticate.cgi 2>/dev/null) || fail '403 Forbidden' dsm_administrator_required
 [ -n "$username" ] || fail '403 Forbidden' dsm_administrator_required
 groups=$(id -nG -- "$username" 2>/dev/null) || fail '403 Forbidden' dsm_administrator_required

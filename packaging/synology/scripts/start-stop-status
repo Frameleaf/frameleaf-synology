@@ -1,5 +1,51 @@
 #!/bin/sh
-case "$1" in
+prestart_fail() {
+  if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
+    printf '%s\n' "$1" >> "$SYNOPKG_TEMP_LOGFILE"
+  else
+    printf '%s\n' "$1" >&2
+  fi
+  exit 1
+}
+case "${1:-}" in
+  prestart)
+    if [ -z "${FRAMELEAF_SKIP_CM_CHECK:-}" ] && command -v systemctl >/dev/null 2>&1; then
+      if ! systemctl is-active --quiet pkgctl-ContainerManager.service; then
+        prestart_fail 'Container Manager is not running. Start Container Manager in Package Center before starting Frameleaf Manager.'
+      fi
+    fi
+    env_file=''
+    if [ -n "${SYNOPKG_PKGDEST:-}" ] && [ -f "$SYNOPKG_PKGDEST/project/retained.env" ] && [ ! -L "$SYNOPKG_PKGDEST/project/retained.env" ]; then
+      env_file="$SYNOPKG_PKGDEST/project/retained.env"
+    elif [ -n "${SYNOPKG_PKGVAR:-}" ] && [ -f "$SYNOPKG_PKGVAR/manager.env" ] && [ ! -L "$SYNOPKG_PKGVAR/manager.env" ]; then
+      env_file="$SYNOPKG_PKGVAR/manager.env"
+    fi
+    if [ -n "$env_file" ]; then
+      checked='|'
+      while IFS= read -r assignment || [ -n "$assignment" ]; do
+        key=${assignment%%=*}
+        value=${assignment#*=}
+        case "$key" in
+          STATE|MEDIA|DATABASES|BACKUPS)
+            case "$value" in
+              /volume[0-9]*/*)
+                vol=${value#/}
+                vol="/${vol%%/*}"
+                case "${vol#/volume}" in ''|*[!0-9]*) continue ;; esac
+                case "$checked" in *"|$vol|"*) continue ;; esac
+                checked="$checked$vol|"
+                if [ ! -d "$vol" ] || [ -L "$vol" ]; then
+                  prestart_fail "Configured storage volume $vol is not mounted or available. Ensure volume $vol is online before starting Frameleaf Manager."
+                fi
+                ;;
+            esac
+            ;;
+        esac
+      done < "$env_file"
+    fi
+    exit 0
+    ;;
+  prestop) exit 0 ;;
   start|stop) exit 0 ;; # Synology's docker-project resource owns the Manager container lifecycle.
   status) systemctl is-active --quiet pkgctl-FrameleafManager.service ;;
   *) exit 1 ;;

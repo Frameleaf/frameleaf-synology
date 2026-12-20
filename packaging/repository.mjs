@@ -9,28 +9,45 @@ const filename = `FrameleafManager-noarch-${version}.spk`;
 const downloadPath = `/synology/files/${version}/${filename}`;
 const sha256 = '77d73e93e04eda22e0f49a0a228d994bf233ccc897a58de987437aff26330212';
 // Append qualified releases here; retain prior pins so published links keep working.
-const releases = [{version, filename, size:81920, sha256}];
-const architectures = new Set('x86_64 x64 amd64 aarch64 arm64 armv8 apollolake avoton braswell broadwell broadwellnk broadwellntb broadwellntbap bromolow cedarview coffeelake denverton geminilake grantley kvmx64 purley skylaked v1000 rtd1296 armada37xx rtd1619 rtd1619b'.split(' '));
+const releases = [{version, filename, size: 81920, sha256, downloadPath}];
+const architectures = new Set(
+  'x86_64 x64 amd64 aarch64 arm64 armv8 apollolake avoton braswell broadwell broadwellnk broadwellnkv2 broadwellntb broadwellntbap bromolow cedarview coffeelake denverton epyc7002 geminilake geminilakenk grantley kvmcloud kvmx64 nextkvmx64 purley r1000 r1000nk skylaked v1000 v1000nk rtd1296 armada37xx rtd1619 rtd1619b'.split(' ')
+);
 
-export async function createRepositoryHandler({directory = fileURLToPath(new URL('../dist/package-center/', import.meta.url))} = {}) {
+export async function createRepositoryHandler({
+  directory = fileURLToPath(new URL('../dist/package-center/', import.meta.url)),
+  releases: activeReleases = releases,
+} = {}) {
+  assert(Array.isArray(activeReleases) && activeReleases.length > 0, 'At least one release is required');
   const downloads = new Map();
-  for (const release of releases) {
+  let latest;
+  for (const release of activeReleases) {
     const file = join(directory, release.version, release.filename);
     const stat = await lstat(file);
     assert(stat.isFile() && stat.size === release.size, 'Unexpected SPK file');
     const bytes = await readFile(file);
     assert(createHash('sha256').update(bytes).digest('hex') === release.sha256, 'SPK integrity mismatch');
-    downloads.set(`/synology/files/${release.version}/${release.filename}`, {...release, bytes});
+    const releaseDownloadPath = release.downloadPath ?? `/synology/files/${release.version}/${release.filename}`;
+    latest = {...release, downloadPath: releaseDownloadPath, bytes};
+    downloads.set(releaseDownloadPath, latest);
   }
-  const {bytes} = downloads.get(downloadPath);
   const entry = {
-    package: 'FrameleafManager', version, dname: 'Frameleaf Manager',
+    package: 'FrameleafManager', version: latest.version, dname: 'Frameleaf Manager',
     desc: 'Set up and manage your photo library in a native Synology DSM app.',
-    link: `https://frameleaf.app${downloadPath}`,
-    md5: createHash('md5').update(bytes).digest('hex'), size: bytes.length,
-    thumbnail: [], snapshot: [], qinst: false, qupgrade: false, qstart: false,
+    link: `https://frameleaf.app${latest.downloadPath}`,
+    md5: createHash('md5').update(latest.bytes).digest('hex'), size: latest.bytes.length,
+    thumbnail: [
+      'https://frameleaf.app/synology/assets/icon-72.png',
+      'https://frameleaf.app/synology/assets/icon-256.png',
+    ],
+    snapshot: [
+      'https://frameleaf.app/synology/assets/overview.png',
+      'https://frameleaf.app/synology/assets/storage.png',
+    ],
+    qinst: false, qupgrade: false, qstart: false,
     startable: 'yes', deppkgs: 'ContainerManager>=1432', conflictpkgs: null,
     maintainer: 'Frameleaf', maintainer_url: 'https://frameleaf.app/docs/nas/synology/',
+    support_url: 'https://frameleaf.app/help/',
     changelog: 'Native DSM Manager package with reproducible SDK assets and the latest authenticated Manager.',
   };
   return async function servePackages(req, res) {

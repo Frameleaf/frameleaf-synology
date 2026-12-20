@@ -1,2 +1,16 @@
 #!/bin/sh
+set -eu
+
+if [ "${wizard_remove_appdata:-false}" = true ] &&
+  [ -n "${SYNOPKG_PKGVAR:-}" ] &&
+  [ -d "$SYNOPKG_PKGVAR" ] &&
+  [ ! -L "$SYNOPKG_PKGVAR" ]; then
+  for name in manager.env manager.env.tmp ca.crt ca.crt.tmp ca.key ca.key.tmp; do
+    target="$SYNOPKG_PKGVAR/$name"
+    if [ -f "$target" ] && [ ! -L "$target" ]; then
+      rm -f -- "$target"
+    fi
+  done
+fi
+
 exit 0

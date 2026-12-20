@@ -2,8 +2,30 @@
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const H = window.FrameleafManagerHelpers;
+const PAGE_SLUGS = {
+  overview: 'Overview',
+  setup: 'Library setup',
+  services: 'Services',
+  storage: 'Storage',
+  'server-backup': 'Server backup',
+  backups: 'Database backups',
+  updates: 'Updates',
+  activity: 'Activity',
+  settings: 'Settings',
+};
+function pageFromHash(hash = location.hash) {
+  const match = /^#page=([a-z0-9-]+)$/i.exec(String(hash || ''));
+  if (!match) return null;
+  const slug = match[1].toLowerCase();
+  return Object.hasOwn(PAGE_SLUGS, slug) ? PAGE_SLUGS[slug] : null;
+}
+function notifyParent(type) {
+  if (window.parent && window.parent !== window) {
+    try { window.parent.postMessage({ type }, location.origin); } catch {}
+  }
+}
 const state = {
-  page: 'Overview',
+  page: pageFromHash() || 'Overview',
   dashboard: null,
   csrf: '',
   authenticated: false,
@@ -152,16 +174,25 @@ async function copyText(text) {
 }
 
 async function api(path, body, download = false) {
-  const response = await fetch(path === 'claim' ? '/webman/3rdparty/FrameleafManager/setup.cgi' : `manager-api/${path}`, {
-    method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
-    headers: body === undefined ? {} : {
-      'Content-Type': 'application/json',
-      'X-CSRF-Token': state.csrf,
-      ...(path === 'claim' ? { 'X-SYNO-TOKEN': dsmToken() } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let response;
+  try {
+    response = await fetch(path === 'claim' ? '/webman/3rdparty/FrameleafManager/setup.cgi' : `manager-api/${path}`, {
+      method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: body === undefined ? {} : {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': state.csrf,
+        ...(path === 'claim' ? { 'X-SYNO-TOKEN': dsmToken() } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    if (path === 'status' || path === 'dashboard') notifyParent('frameleaf:manager-reconnecting');
+    throw error;
+  }
   if (!response.ok) {
+    if (path === 'status' || (path === 'dashboard' && response.status === 503)) {
+      notifyParent('frameleaf:manager-reconnecting');
+    }
     const error = await response.json().catch(() => ({}));
     if (response.status === 401 && state.authenticated) { resetSessionState(); await boot(); }
     const msg = error.code ? H.readableError(error.code, error.detail) : `Manager request failed (${response.status})`;
@@ -169,12 +200,15 @@ async function api(path, body, download = false) {
     err.status = response.status; err.code = error.code || ''; err.detail = error.detail || '';
     throw err;
   }
-  return download ? response.blob() : response.json();
+  const data = download ? await response.blob() : await response.json();
+  if (path === 'status') notifyParent('frameleaf:manager-ready');
+  return data;
 }
 
 async function refresh(renderPage = true) {
   const dashboard = await api('dashboard');
   state.dashboard = dashboard; state.csrf = dashboard.csrf; state.authenticated = true;
+  notifyParent('frameleaf:manager-ready');
   if (!dashboard.installation) {
     const discovered = await api('sources').catch(() => null);
     state.existingServers = discovered?.existingServers || [];
@@ -191,7 +225,11 @@ async function boot() {
     $('#nav').innerHTML = '';
     $('#connection').textContent = status.claimed ? 'Sign in required' : 'Administrator setup required';
     $('#content').innerHTML = `<section class="auth"><img width="150" src="assets/frameleaf-logo-light.svg" alt="Frameleaf"><h1>${status.claimed ? 'Sign in to Manager' : 'Set up Manager administrator'}</h1><p>Manager uses its own administrator account.</p>${status.claimed ? '' : '<p class="small muted">Your signed-in DSM administrator session authorizes this local setup. No Cloud claim key is required.</p>'}<form id="auth-form" data-form="${status.claimed ? 'login' : 'claim'}">${status.claimed ? '' : field('Administrator name', 'name', '', 'text', 'required maxlength="120" autocomplete="username"')}${field('Password', 'password', '', 'password', `required maxlength="256" ${status.claimed ? '' : 'minlength="14"'} autocomplete="${status.claimed ? 'current-password' : 'new-password'}"`)}<div class="actions space-top"><button class="btn primary" type="submit">${status.claimed ? 'Sign in' : 'Create administrator'}</button></div></form></section>`;
-  } catch (error) { $('#connection').textContent = 'Manager unavailable'; $('#content').textContent = `Manager unavailable: ${error.message}`; }
+  } catch (error) {
+    notifyParent('frameleaf:manager-reconnecting');
+    $('#connection').textContent = 'Manager unavailable';
+    $('#content').textContent = `Manager unavailable: ${error.message}`;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -634,6 +672,10 @@ async function renderStoragePage() {
     html += notice('Database storage', `Detected database parent: ${d.databaseStorage?.suggestedPath || 'Unavailable'}`);
     html += notice('Media locations', (d.storageRoots || []).join('\n'));
   }
+  html += notice(
+    'Synology Hyper Backup & Btrfs snapshots',
+    'Point Hyper Backup or Btrfs snapshots at your original photos folder and encrypted database backups folder—never at the live PostgreSQL database directory while Frameleaf is running.',
+  );
   return html;
 }
 
@@ -754,6 +796,10 @@ async function render() {
           : '<p class="muted">No database checkpoints in this repository yet.</p>',
       );
     }
+    body += notice(
+      'Hyper Backup & Synology snapshots',
+      'These encrypted database snapshots are safe to copy off-NAS with Synology Hyper Backup or Btrfs snapshots. Avoid backing up live PostgreSQL data files directly.',
+    );
   }
 
   if (state.page === 'Updates') {
@@ -1992,5 +2038,13 @@ setInterval(() => {
   };
   void work().catch(() => {}).finally(() => { state.polling = false; });
 }, 5_000);
+
+window.addEventListener('hashchange', () => {
+  const next = pageFromHash() || 'Overview';
+  if (next === state.page) return;
+  state.page = next;
+  if ($('#dialog')?.open) $('#dialog').close();
+  if (state.authenticated) void run(() => render());
+});
 
 void boot();

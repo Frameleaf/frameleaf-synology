@@ -8,3 +8,5 @@ for file in ca.crt ca.key; do
   cp "$SYNOPKG_PKGDEST/project/$file" "$SYNOPKG_PKGVAR/$file.tmp"
   mv "$SYNOPKG_PKGVAR/$file.tmp" "$SYNOPKG_PKGVAR/$file"
 done
+notify=$(dirname -- "$0")/notify.sh
+[ -x "$notify" ] && "$notify" upgrade_complete || true

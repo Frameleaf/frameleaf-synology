@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Frameleaf Manager — Backups &amp; Recovery</title>
+  <style>
+    body { margin: 0; padding: 24px 28px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #1e293b; background: #ffffff; max-width: 820px; }
+    h1 { margin: 0 0 12px; font-size: 22px; font-weight: 600; color: #0f172a; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; }
+    h2 { margin: 24px 0 8px; font-size: 16px; font-weight: 600; color: #0f172a; }
+    p { margin: 0 0 12px; }
+    ul { margin: 0 0 14px; padding-left: 22px; }
+    li { margin-bottom: 6px; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; background: #f1f5f9; padding: 1px 5px; border-radius: 4px; }
+    .note { margin: 16px 0; padding: 12px 14px; background: #f8fafc; border-left: 3px solid #0076e4; border-radius: 0 4px 4px 0; color: #334155; }
+    nav { margin-top: 24px; padding-top: 14px; border-top: 1px solid #e2e8f0; font-size: 13px; }
+    nav a { color: #0076e4; text-decoration: none; margin-right: 16px; }
+    nav a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <h1>Backups &amp; Recovery</h1>
+  <p>
+    Protecting a photo library requires both consistent database backups and off-site copies of your original media.
+    Frameleaf Manager integrates built-in database and server backup tools alongside native Synology DSM protection.
+  </p>
+
+  <h2>Server Backup</h2>
+  <p>
+    Frameleaf Manager's <strong>Server Backup</strong> feature can protect shared folders across your Synology NAS.
+    During installation and upgrades, every canonical <code>/volumeN</code> storage volume present on the NAS is
+    mapped into Manager at its matching path so you can select folders without path remapping.
+  </p>
+  <p>
+    If you add a new storage volume (such as <code>/volume3</code>) after installation, perform a Package Center
+    upgrade (or repair/reinstall) so the new volume is detected and exposed to Server Backup.
+  </p>
+
+  <h2>Encrypted PostgreSQL Database Backups</h2>
+  <ul>
+    <li>Frameleaf Manager writes consistent PostgreSQL logical backups into your dedicated <strong>Database backup folder</strong>, keeping backups physically separate from live database files.</li>
+    <li>Store your backup encryption passphrase in a password manager outside the NAS so you can restore onto a replacement Synology system if hardware fails.</li>
+    <li>Review the <strong>Backups</strong> page inside Frameleaf Manager regularly; DSM notifications alert administrators if a scheduled backup fails.</li>
+  </ul>
+
+  <h2>Hyper Backup &amp; Btrfs Snapshot Best Practices</h2>
+  <ul>
+    <li><strong>Back up dumps, not live database files:</strong> Point Synology <strong>Hyper Backup</strong> at your <strong>Database backup folder</strong>, <strong>Media folder</strong>, and <strong>Manager state folder</strong>. Avoid backing up the live <strong>Database parent folder</strong> while PostgreSQL is running, as raw file copies of an active database can be inconsistent.</li>
+    <li><strong>Enable Btrfs Snapshots on Media:</strong> Use Synology <strong>Snapshot Replication</strong> on your Media shared folder to provide rapid point-in-time recovery from accidental deletion or ransomware.</li>
+    <li><strong>Verify restores periodically:</strong> Test restoring a recent backup archive to confirm encryption keys, retention schedules, and destination storage are working as expected.</li>
+  </ul>
+
+  <div class="note">
+    <strong>3-2-1 rule:</strong> Keep at least one encrypted backup off-site (cloud storage, a remote NAS, or rotated external drives) in addition to local RAID and Btrfs snapshots.
+  </div>
+
+  <nav aria-label="Help topics">
+    <a href="index.html">Overview &amp; Getting Started</a>
+    <a href="storage.html">Storage &amp; Volumes</a>
+    <a href="network.html">Network, HTTPS &amp; Firewall</a>
+  </nav>
+</body>
+</html>

@@ -63,9 +63,32 @@ let server;
   assert.equal(calls[0].headers['x-forwarded-for'], '192.168.1.20', 'Manager needs the browser address DSM saw to keep setup on the home network');
   assert.equal(calls[0].headers.cookie, undefined, 'DSM cookies must stay in the DSM authentication helper');
   assert.equal(calls[0].headers['x-syno-token'], undefined, 'DSM CSRF tokens must stay in the DSM authentication helper');
+  // Alternate configured DSM origins (e.g. DDNS / LAN IP) are accepted while forwarding primary MANAGER_ORIGIN.
+  fs.writeFileSync(path.join(directory, 'project/.env'),
+    `MANAGER_ORIGIN=https://nas.example:5001\nALLOWED_ORIGINS=https://nas.example:5001,https://nas.synology.me:5001,https://192.168.1.50:5001\nHOSTNAME=nas.example\nMANAGER_PORT=${server.address().port}\n`);
+  for (const badOrigin of ['https://attacker.example', 'https://nas.synology.me:5002',
+    'https://nas.example:5001,https://nas.synology.me:5001', '', '*']) {
+    const refused = await invoke({ HTTP_ORIGIN: badOrigin });
+    assert.match(refused, /^Status: 403 /);
+    assert(refused.includes('"invalid_origin"'));
+    assert.equal(calls.length, 1, 'Unlisted or malformed origin must never reach Manager');
+  }
+  const altResult = await invoke({ HTTP_ORIGIN: 'https://nas.synology.me:5001' });
+  assert.match(altResult, /^Status: 201 /);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].headers.host, 'nas.example:5001');
+  assert.equal(calls[1].headers.origin, 'https://nas.example:5001');
+  assert.equal(calls[1].headers['x-forwarded-for'], '192.168.1.20');
+  assert.equal(calls[1].headers.cookie, undefined);
+  assert.equal(calls[1].headers['x-syno-token'], undefined);
+  const ipResult = await invoke({ HTTP_ORIGIN: 'https://192.168.1.50:5001' });
+  assert.match(ipResult, /^Status: 201 /);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].headers.host, 'nas.example:5001');
+  assert.equal(calls[2].headers.origin, 'https://nas.example:5001');
   server.close();
   assert.match(await invoke(), /^Status: 503 /, 'A stopped Manager must fail without disclosing request data');
   fs.rmSync(path.join(directory, 'project/.env'));
   assert.match(await invoke(), /^Status: 503 /, 'A missing package .env must return a clean 503 JSON response');
-  console.log('PASS: DSM administrator setup, expired/missing/member sessions refused, origin/method/body guards, exact name/password body, verified upstream TLS and session-cookie forwarding.');
+  console.log('PASS: DSM administrator setup, expired/missing/member sessions refused, origin/allowed-origins/method/body guards, exact name/password body, verified upstream TLS and session-cookie forwarding.');
 })().catch(error => { console.error(error.message); process.exitCode = 1; }).finally(() => { server?.close(); fs.rmSync(directory, { recursive: true, force: true }); });

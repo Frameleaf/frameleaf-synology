@@ -43,6 +43,38 @@ const run = (program, args) => {
  for(const file of ['scripts/preinst','scripts/start-stop-status'])assert.equal(fs.statSync(path.join(unpack,file)).mode & 0o777,0o755);
  assert.equal(fs.statSync(path.join(payload,'ui/setup.cgi')).mode & 0o777,0o755);
  assert.equal(fs.statSync(path.join(payload,'ui/FrameleafManager.js')).mode & 0o777,0o644);
+ const info=fs.readFileSync(path.join(unpack,'INFO'),'utf8');
+ for(const expected of ['displayname="Frameleaf Manager"','support_url="https://frameleaf.app/help/"','report_url="https://frameleaf.app/help/"','helpurl="https://frameleaf.app/docs/nas/synology/"','precheckstartstop="yes"'])assert(info.includes(expected),`INFO missing ${expected}`);
+ assert.match(info,/^extractsize="[1-9][0-9]*"$/m);
+ for(const size of [16,24,32,48,64,72,256])assert.equal(fs.statSync(path.join(payload,`ui/images/icon_${size}.png`)).mode & 0o777,0o644);
+ assert.equal(fs.statSync(path.join(payload,'ui/texts/enu/strings')).mode & 0o777,0o644);
+ assert.equal(fs.statSync(path.join(payload,'ui/helptoc')).mode & 0o777,0o644);
+ const helptoc=JSON.parse(fs.readFileSync(path.join(payload,'ui/helptoc'),'utf8'));
+ assert.equal(helptoc.app,'SYNO.SDS.App.FrameleafManager.Instance');
+ assert.equal(helptoc.content,'help/enu/index.html');
+ for(const page of ['index.html','storage.html','backups.html','network.html']){
+  const rel=`help/enu/${page}`;
+  assert.equal(fs.statSync(path.join(payload,'ui',rel)).mode & 0o777,0o644);
+  assert(helptoc.toc.some(entry=>entry.content===rel),`helptoc missing ${rel}`);
+ }
+ const resource=JSON.parse(fs.readFileSync(path.join(unpack,'conf/resource'),'utf8'));
+ for(const key of ['docker-project','web-config','port-config','sysnotify','syslog-config'])assert(Object.prototype.hasOwnProperty.call(resource,key),`conf/resource missing ${key}`);
+ assert(!Object.prototype.hasOwnProperty.call(resource,'csp-rule'),'conf/resource must not contain csp-rule');
+ for(const file of ['project/FrameleafManager.sc','project/syslog-ng.conf','project/logrotate.conf'])assert.equal(fs.statSync(path.join(payload,file)).mode & 0o777,0o644);
+ const resolvePayloadPath=(relpath,expectDir=false)=>{
+  assert.equal(typeof relpath,'string');
+  assert(!path.isAbsolute(relpath),`Resource path must be relative: ${relpath}`);
+  const target=path.resolve(payload,relpath);
+  const realTarget=fs.realpathSync(target);
+  assert(realTarget.startsWith(payload+path.sep),`Resource path escapes payload: ${relpath}`);
+  const stat=fs.lstatSync(realTarget);
+  assert(expectDir?stat.isDirectory():stat.isFile(),`Unexpected resource path type: ${relpath}`);
+  return realTarget;
+ };
+ resolvePayloadPath(resource['port-config']['protocol-file']);
+ resolvePayloadPath(resource['syslog-config']['patterndb-relpath']);
+ resolvePayloadPath(resource['syslog-config']['logrotate-relpath']);
+ resolvePayloadPath(resource.sysnotify.texts_dir,true);
  assert(fs.readFileSync(path.join(unpack,'LICENSE')).equals(fs.readFileSync(path.join(__dirname,'../LICENSE'))));
  console.log('PASS: SPK bytes reproduce from synthetic authenticated-manifest and SDK fixtures.');
 })().catch(error=>{console.error(error.message);process.exitCode=1}).finally(()=>fs.rmSync(directory,{recursive:true,force:true}));

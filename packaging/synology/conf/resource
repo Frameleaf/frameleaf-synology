@@ -1,1 +1,40 @@
-{"docker-project":{"projects":[{"name":"frameleaf-manager","path":"project","build_params":{"force_pull":false,"force_recreate":true,"build":false}}]},"web-config":{"nginx-static-config":{"enable":[{"type":"dsm","relpath":"project/manager.conf"}]}}}
+{
+  "docker-project": {
+    "projects": [
+      {
+        "name": "frameleaf-manager",
+        "path": "project",
+        "build_params": {
+          "force_pull": false,
+          "force_recreate": true,
+          "build": false
+        }
+      }
+    ]
+  },
+  "web-config": {
+    "nginx-static-config": {
+      "enable": [
+        {
+          "type": "dsm",
+          "relpath": "project/manager.conf"
+        }
+      ]
+    }
+  },
+  "port-config": {
+    "protocol-file": "project/FrameleafManager.sc"
+  },
+  "sysnotify": {
+    "texts_dir": "ui/texts",
+    "app_privileges": [
+      {
+        "app_id": "SYNO.SDS.App.FrameleafManager.Instance"
+      }
+    ]
+  },
+  "syslog-config": {
+    "patterndb-relpath": "project/syslog-ng.conf",
+    "logrotate-relpath": "project/logrotate.conf"
+  }
+}

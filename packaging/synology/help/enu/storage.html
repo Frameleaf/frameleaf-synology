@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Frameleaf Manager — Storage &amp; Volumes</title>
+  <style>
+    body { margin: 0; padding: 24px 28px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #1e293b; background: #ffffff; max-width: 820px; }
+    h1 { margin: 0 0 12px; font-size: 22px; font-weight: 600; color: #0f172a; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; }
+    h2 { margin: 24px 0 8px; font-size: 16px; font-weight: 600; color: #0f172a; }
+    p { margin: 0 0 12px; }
+    ul { margin: 0 0 14px; padding-left: 22px; }
+    li { margin-bottom: 6px; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; background: #f1f5f9; padding: 1px 5px; border-radius: 4px; }
+    table { width: 100%; border-collapse: collapse; margin: 14px 0 18px; font-size: 13.5px; }
+    th, td { text-align: left; padding: 9px 10px; border: 1px solid #e2e8f0; vertical-align: top; }
+    th { background: #f8fafc; font-weight: 600; color: #0f172a; }
+    .note { margin: 16px 0; padding: 12px 14px; background: #f8fafc; border-left: 3px solid #0076e4; border-radius: 0 4px 4px 0; color: #334155; }
+    nav { margin-top: 24px; padding-top: 14px; border-top: 1px solid #e2e8f0; font-size: 13px; }
+    nav a { color: #0076e4; text-decoration: none; margin-right: 16px; }
+    nav a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <h1>Storage &amp; Volumes</h1>
+  <p>
+    Frameleaf Manager separates configuration state, original photo media, live databases, and database backups into
+    four distinct folders under <code>/volumeN</code>. Separating these paths improves performance, prevents accidental
+    recursion in backups, and protects original media during maintenance.
+  </p>
+
+  <h2>Four Required Storage Folders</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Folder</th>
+        <th>Purpose</th>
+        <th>Recommended Volume</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Manager state</strong></td>
+        <td>Frameleaf Manager configuration, local runtime metadata, and service state.</td>
+        <td>SSD / NVMe or primary system volume</td>
+      </tr>
+      <tr>
+        <td><strong>Media</strong></td>
+        <td>Original photos, videos, encoded streams, and library assets.</td>
+        <td>High-capacity HDD / RAID volume</td>
+      </tr>
+      <tr>
+        <td><strong>Database parent</strong></td>
+        <td>PostgreSQL data directory and application index files.</td>
+        <td>SSD / NVMe volume for fast browsing &amp; search</td>
+      </tr>
+      <tr>
+        <td><strong>Database backups</strong></td>
+        <td>Scheduled encrypted PostgreSQL database dumps and recovery snapshots.</td>
+        <td>Separate volume or Hyper Backup source folder</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Path Requirements</h2>
+  <ul>
+    <li>Every folder must already exist on a Synology volume (for example, <code>/volume1/frameleaf-media</code>) before running the installer wizard.</li>
+    <li>Paths must be canonical directories without spaces, symbolic links, or trailing slashes.</li>
+    <li>The four folders must not overlap or nest inside one another.</li>
+  </ul>
+
+  <h2>SSD &amp; NVMe Recommendations</h2>
+  <p>
+    If your NAS includes an SSD or NVMe storage pool (for example, <code>/volume2</code>), place the
+    <strong>Database parent</strong> and <strong>Manager state</strong> folders on the SSD volume while keeping
+    your large original library in the <strong>Media</strong> folder on high-capacity drives. Fast random I/O on
+    databases and generated thumbnails keeps timeline scrolling and search responsive without consuming SSD space
+    for raw originals.
+  </p>
+
+  <h2>Preserving Original Photos</h2>
+  <div class="note">
+    <strong>Safe upgrades &amp; uninstalls:</strong> Upgrading or uninstalling the Frameleaf Manager package stops the
+    managed containers without deleting your <code>/volumeN</code> folders. Your original photos, databases, and
+    database backups remain intact on disk.
+  </div>
+
+  <nav aria-label="Help topics">
+    <a href="index.html">Overview &amp; Getting Started</a>
+    <a href="backups.html">Backups &amp; Recovery</a>
+    <a href="network.html">Network, HTTPS &amp; Firewall</a>
+  </nav>
+</body>
+</html>
