@@ -49,7 +49,12 @@ const image = process.env.MANAGER_TEST_IMAGE || 'frameleaf-manager:test';
   assert(fs.readFileSync(path.join(payload, 'ui/images/icon.png')).equals(fs.readFileSync(path.join(unpack, 'PACKAGE_ICON_256.PNG'))));
   assert(fs.statSync(path.join(payload, 'ui/setup.cgi')).mode & 0o111);
   const resources = JSON.parse(fs.readFileSync(path.join(unpack, 'conf/resource'), 'utf8'));
-  assert(!resources['csp-rule'], 'Third-party packages cannot acquire the vendor-only CSP worker');
+  for (const forbidden of ['csp-rule', 'sysnotify', 'syslog-config']) {
+    assert(!Object.prototype.hasOwnProperty.call(resources, forbidden),
+      `Third-party packages cannot acquire Synology-exclusive worker: ${forbidden}`);
+  }
+  assert.deepEqual(Object.keys(resources).sort(), ['docker-project', 'port-config', 'web-config'],
+    'conf/resource must only declare third-party-safe DSM workers');
   assert.deepEqual(resources['web-config'], { 'nginx-static-config': { enable: [{ type: 'dsm', relpath: 'project/manager.conf' }] } });
   const info = fs.readFileSync(path.join(unpack, 'INFO'), 'utf8');
   assert(info.includes('dsmuidir="ui"') && info.includes('adminprotocol="https"') && info.includes('instuninst_restart_services="nginx.service"') && info.includes('startstop_restart_services="nginx.service"'));
