@@ -1253,7 +1253,7 @@ async function openRollbackSheet() {
 }
 
 // ---------------------------------------------------------------------------
-// Structured Container Settings Dialog (FL-1476 / FL-2131 / Manager 1.3.24)
+// Structured Container Settings Dialog (FL-1476 / FL-2131 / Manager 1.4.0)
 // ---------------------------------------------------------------------------
 async function openContainerSettingsDialog(initialTab = 'frameleaf-server') {
   const { services, stack, outside } = await api('container-settings');
