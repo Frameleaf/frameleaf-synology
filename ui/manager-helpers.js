@@ -1,5 +1,5 @@
 'use strict';
-// Original Synology DSM UI helpers matching Frameleaf Manager 1.3.24 HTTP API contracts.
+// Original Synology DSM UI helpers matching Frameleaf Manager 1.4.0 HTTP API contracts.
 window.FrameleafManagerHelpers = (() => {
   const CONTAINERS = [
     { id: 'frameleaf-server', label: 'Frameleaf server', restart: 'Photos pause for about a minute.' },
@@ -76,7 +76,7 @@ window.FrameleafManagerHelpers = (() => {
       ['DB_USERNAME', 'frameleaf', ''],
       ['DB_DATABASE_NAME', 'frameleaf', ''],
       ['DB_PASSWORD_FILE', '/run/frameleaf/database-password', 'The password stays in a file only the containers can read.'],
-      ['IMMICH_CONFIG_FILE', '/run/frameleaf/settings.json', ''],
+      ['FRAMELEAF_CONFIG_FILE', '/run/frameleaf/settings.json', ''],
       ['FRAMELEAF_MANAGER_URL', 'This Manager', 'How Frameleaf reaches Manager.'],
       ['FRAMELEAF_MANAGER_TOKEN_FILE', '/run/frameleaf/manager-token', ''],
     ],
@@ -102,6 +102,9 @@ window.FrameleafManagerHelpers = (() => {
     FRAMELEAF_MANAGER_URL: ['How Frameleaf reaches Manager.'],
     FRAMELEAF_MANAGER_TOKEN_FILE: ['How Frameleaf reaches Manager.'],
     FRAMELEAF_MANAGER_ML_ENABLED: ['Whether machine learning was on when the library was set up.'],
+    FRAMELEAF_CONFIG_FILE: ['Frameleaf’s settings, in a file Manager writes.'],
+    FRAMELEAF_MEDIA_LOCATION: ['Where photos and videos are inside the container.', { page: 'Storage' }],
+    FRAMELEAF_LOG_LEVEL: ['Chosen at setup.', { override: 'FRAMELEAF_LOG_LEVEL' }],
     IMMICH_CONFIG_FILE: ['Frameleaf’s settings, in a file Manager writes.'],
     IMMICH_MEDIA_LOCATION: ['Where photos and videos are inside the container.', { page: 'Storage' }],
     FRAMELEAF_SHARP_MAX_BUFFER_BYTES: ['Sized for this server’s memory.', { override: 'FRAMELEAF_SHARP_MAX_BUFFER_BYTES' }],
@@ -158,7 +161,16 @@ window.FrameleafManagerHelpers = (() => {
       return { status: 'elsewhere', entry: known, message: `${name} is for ${where}. Nothing reads it here.` };
     }
     const renamed = BY_LEGACY.get(name);
-    if (renamed) return { status: 'legacy', entry: renamed, message: `Frameleaf now reads ${renamed.name}. The old name still works for now.` };
+    if (renamed) return { status: 'legacy', entry: renamed, message: `Frameleaf now reads ${renamed.name}. Frameleaf no longer starts with the old name, so Manager passes it under the new one.` };
+    if (name.startsWith('IMMICH_')) {
+      const current = `FRAMELEAF_${name.slice('IMMICH_'.length)}`;
+      return {
+        status: 'unknown',
+        message: RESERVED.test(current)
+          ? `Frameleaf no longer starts with the old name, and Manager sets ${current} itself, so this line is left out.`
+          : `Frameleaf no longer starts with the old name, so Manager passes it as ${current}. Manager doesn’t know that name, so it can’t check it.`,
+      };
+    }
     const near = closest(name, container);
     if (near) return { status: 'unknown', suggestion: near, message: `Manager doesn’t know ${name}. Did you mean ${near.name}?` };
     return { status: 'unknown', message: `Manager doesn’t know ${name}, so it can’t check it. It’s passed to the container as it is.` };

@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Frameleaf/frameleaf-app
-          ref: 4eac5d2ba53f0e284e0e9d985ff456cf44c02487
+          ref: 0179a38e95464f85cafecdee9b0d353893bbdebe
           path: frameleaf-app
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
