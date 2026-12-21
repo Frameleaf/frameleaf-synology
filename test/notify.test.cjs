@@ -20,7 +20,6 @@ const postuninstScript = path.join(scriptsDir, 'postuninst');
 const notifyServicePath = path.join(systemdDir, 'pkg-FrameleafManager-notify.service');
 const notifyTimerPath = path.join(systemdDir, 'pkg-FrameleafManager-notify.timer');
 const stringsPath = path.join(repoRoot, 'packaging', 'synology', 'texts', 'enu', 'strings');
-const mailsPath = path.join(repoRoot, 'packaging', 'synology', 'texts', 'enu', 'mails');
 
 const VALID_EVENTS = [
   'install_complete',
@@ -28,14 +27,6 @@ const VALID_EVENTS = [
   'service_issue',
   'backup_failed',
   'update_available',
-];
-
-const MAIL_SECTIONS = [
-  { tag: 'FrameleafInstallComplete', category: 'System', title: 'Frameleaf Manager installed' },
-  { tag: 'FrameleafUpgradeComplete', category: 'System', title: 'Frameleaf Manager updated' },
-  { tag: 'FrameleafServiceIssue', category: 'Important', title: 'Frameleaf Manager needs attention' },
-  { tag: 'FrameleafBackupFailed', category: 'Important', title: 'Frameleaf backup needs attention' },
-  { tag: 'FrameleafUpdateAvailable', category: 'System', title: 'Frameleaf update available' },
 ];
 
 function makeStub(filePath, outEnvVar, exitEnvVar) {
@@ -195,23 +186,6 @@ test('every referenced notify:* key exists in packaging/synology/texts/enu/strin
     assert.ok(notifySection.has(msgKey), `missing [notify] key ${msgKey}`);
     assert.ok(notifySection.get(titleKey).length > 2, `empty value for ${titleKey}`);
     assert.ok(notifySection.get(msgKey).length > 2, `empty value for ${msgKey}`);
-  }
-});
-
-test('packaging/synology/texts/enu/mails contains all 5 [Frameleaf...] templates with required headers', () => {
-  const content = fs.readFileSync(mailsPath, 'utf8');
-  const sections = parseIniSections(content);
-
-  for (const expected of MAIL_SECTIONS) {
-    const section = sections.get(expected.tag);
-    assert.ok(section, `missing [${expected.tag}] section in mails`);
-    assert.equal(section.get('Category'), expected.category, `[${expected.tag}] Category mismatch`);
-    assert.equal(section.get('Title'), expected.title, `[${expected.tag}] Title mismatch`);
-    assert.ok(section.get('Subject'), `[${expected.tag}] missing Subject`);
-    assert.match(section.get('Subject'), /%HOSTNAME%/, `[${expected.tag}] Subject should include %HOSTNAME%`);
-    assert.ok(section.get('Content'), `[${expected.tag}] missing Content`);
-    assert.match(section.get('Content'), /%HOSTNAME%/, `[${expected.tag}] Content should include %HOSTNAME%`);
-    assert.match(section.get('Content'), /%DSM_VER%/, `[${expected.tag}] Content should include %DSM_VER%`);
   }
 });
 

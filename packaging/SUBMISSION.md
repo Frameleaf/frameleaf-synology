@@ -103,15 +103,16 @@ only):
   `wizard_library_port`, and confirm `synopkghelper update FrameleafManager
   port-config` updates the firewall port definition after an upgrade
   reconfigure.
-- **Notifications (`sysnotify`) & Log Center (`syslog-config`):**
-  - Confirm **Control Panel → Notification → Rules** lists Frameleaf Manager
-    notification events (backed by `ui/texts`) and verify lifecycle
-    notifications from `notify.sh` plus periodic health/update checks from the
+- **Desktop notifications (`synodsmnotify`) & syslog (`logger`):**
+  - Confirm DSM desktop notifications (`synodsmnotify`, backed by
+    `ui/texts/<lang>/strings`) are delivered for lifecycle events from
+    `notify.sh` plus periodic health/backup/update checks from the
     `pkg-FrameleafManager-notify.timer` / `pkg-FrameleafManager-notify.service`
     systemd units (`watch-notifications.sh`).
-  - Confirm `/var/log/packages/FrameleafManager.log` receives structured logs
-    via `syslog-ng.conf`, rotates cleanly under `logrotate.conf`, and surfaces
-    in **Log Center**.
+  - Confirm `logger -t FrameleafManager` writes lifecycle and notification
+    events to standard DSM syslog (third-party packages must not declare
+    Synology-exclusive `sysnotify` or `syslog-config` workers in
+    `conf/resource`).
 - **DSM Help Center & 8-language localization:**
   - Confirm **DSM Help** displays the Frameleaf Manager entry from `helptoc`
     and renders all four HTML help pages (`index.html`, `storage.html`,

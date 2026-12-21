@@ -49,7 +49,7 @@ const run = (program, args) => {
  for(const size of [16,24,32,48,64,72,256])assert.equal(fs.statSync(path.join(payload,`ui/images/icon_${size}.png`)).mode & 0o777,0o644);
  for(const lang of ['enu','ger','fre','jpn','cht','chs','spn','nld']){
   assert.equal(fs.statSync(path.join(payload,`ui/texts/${lang}/strings`)).mode & 0o777,0o644);
-  assert.equal(fs.statSync(path.join(payload,`ui/texts/${lang}/mails`)).mode & 0o777,0o644);
+  assert(!fs.existsSync(path.join(payload,`ui/texts/${lang}/mails`)),`ui/texts/${lang}/mails must not be bundled without sysnotify`);
  }
  assert.equal(fs.statSync(path.join(payload,'ui/helptoc')).mode & 0o777,0o644);
  const helptoc=JSON.parse(fs.readFileSync(path.join(payload,'ui/helptoc'),'utf8'));
@@ -61,9 +61,10 @@ const run = (program, args) => {
   assert(helptoc.toc.some(entry=>entry.content===rel),`helptoc missing ${rel}`);
  }
  const resource=JSON.parse(fs.readFileSync(path.join(unpack,'conf/resource'),'utf8'));
- for(const key of ['docker-project','web-config','port-config','sysnotify','syslog-config'])assert(Object.prototype.hasOwnProperty.call(resource,key),`conf/resource missing ${key}`);
- assert(!Object.prototype.hasOwnProperty.call(resource,'csp-rule'),'conf/resource must not contain csp-rule');
- for(const file of ['project/FrameleafManager.sc','project/syslog-ng.conf','project/logrotate.conf'])assert.equal(fs.statSync(path.join(payload,file)).mode & 0o777,0o644);
+ assert.deepEqual(Object.keys(resource).sort(),['docker-project','port-config','web-config'],'conf/resource must only declare third-party-safe DSM workers');
+ for(const forbidden of ['csp-rule','sysnotify','syslog-config'])assert(!Object.prototype.hasOwnProperty.call(resource,forbidden),`conf/resource must not contain Synology-exclusive worker ${forbidden}`);
+ assert.equal(fs.statSync(path.join(payload,'project/FrameleafManager.sc')).mode & 0o777,0o644);
+ for(const removed of ['project/syslog-ng.conf','project/logrotate.conf'])assert(!fs.existsSync(path.join(payload,removed)),`${removed} must not be bundled without syslog-config`);
  const resolvePayloadPath=(relpath,expectDir=false)=>{
   assert.equal(typeof relpath,'string');
   assert(!path.isAbsolute(relpath),`Resource path must be relative: ${relpath}`);
@@ -75,9 +76,6 @@ const run = (program, args) => {
   return realTarget;
  };
  resolvePayloadPath(resource['port-config']['protocol-file']);
- resolvePayloadPath(resource['syslog-config']['patterndb-relpath']);
- resolvePayloadPath(resource['syslog-config']['logrotate-relpath']);
- resolvePayloadPath(resource.sysnotify.texts_dir,true);
  assert(fs.readFileSync(path.join(unpack,'LICENSE')).equals(fs.readFileSync(path.join(__dirname,'../LICENSE'))));
  console.log('PASS: SPK bytes reproduce from synthetic authenticated-manifest and SDK fixtures.');
 })().catch(error=>{console.error(error.message);process.exitCode=1}).finally(()=>fs.rmSync(directory,{recursive:true,force:true}));

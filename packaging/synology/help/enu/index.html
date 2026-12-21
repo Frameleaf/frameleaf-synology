@@ -50,8 +50,8 @@
 
   <h2>DSM Integration &amp; Monitoring</h2>
   <ul>
-    <li><strong>DSM Notification Center:</strong> Frameleaf Manager registers native system alerts for service health and backup events. Customize notification rules and delivery channels under <strong>Control Panel &rarr; Notification &rarr; Rules</strong>.</li>
-    <li><strong>DSM Log Center:</strong> Package and Manager lifecycle logs are written to <code>FrameleafManager.log</code> and forwarded into DSM <strong>Log Center</strong> for centralized troubleshooting and retention.</li>
+    <li><strong>DSM Desktop Notifications:</strong> Frameleaf Manager sends administrator alerts to the DSM desktop notification drawer via <code>synodsmnotify</code> for install/upgrade milestones, service health issues, failed backups, and available updates.</li>
+    <li><strong>DSM Syslog &amp; Container Logs:</strong> Package lifecycle and notification events are logged to standard DSM syslog (tagged <code>FrameleafManager</code>) alongside Container Manager logs and Frameleaf Manager's built-in <strong>Activity</strong> view.</li>
     <li><strong>Multi-volume detection:</strong> During installation and upgrades, all canonical <code>/volumeN</code> storage volumes present on your NAS are detected and mapped automatically for <a href="storage.html">storage folders</a> and <a href="backups.html">Server Backup</a>.</li>
     <li><strong>HTTPS &amp; Firewall:</strong> Configure primary/alternate DSM origins, firewall access, and an HTTPS reverse proxy for your photo library in <a href="network.html">Network, HTTPS &amp; Firewall</a>.</li>
   </ul>

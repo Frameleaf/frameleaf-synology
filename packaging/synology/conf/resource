@@ -24,17 +24,5 @@
   },
   "port-config": {
     "protocol-file": "project/FrameleafManager.sc"
-  },
-  "sysnotify": {
-    "texts_dir": "ui/texts",
-    "app_privileges": [
-      {
-        "app_id": "SYNO.SDS.App.FrameleafManager.Instance"
-      }
-    ]
-  },
-  "syslog-config": {
-    "patterndb-relpath": "project/syslog-ng.conf",
-    "logrotate-relpath": "project/logrotate.conf"
   }
 }

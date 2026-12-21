@@ -115,7 +115,7 @@ async function buildSpk(manifestFile, sdkUi, output, version, verification = {})
     assert(!/@[A-Z_]+@/.test(compose));
     fs.writeFileSync(path.join(payload, 'project/compose.yaml'), compose);
     fs.copyFileSync(path.join(source, 'runtime.cjs'), path.join(payload, 'project/runtime.cjs'));
-    for (const name of ['FrameleafManager.sc', 'syslog-ng.conf', 'logrotate.conf']) {
+    for (const name of ['FrameleafManager.sc']) {
       const file = path.resolve(source, name);
       assert(fs.lstatSync(file).isFile() && fs.realpathSync(file) === file,
         `Project assets must be regular files without symlinks: ${name}`);
